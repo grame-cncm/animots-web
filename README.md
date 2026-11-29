@@ -397,6 +397,7 @@ La tendance du RSS est affichée sans donner d'alerte. Sous macOS, le système c
 | L'exécuteur s'arrête ou plante | launchd le relance (`KeepAlive`) |
 | L'exécuteur se fige (battement de plus de 120 s) | le chien de garde le relance |
 | Le rendu audio de l'échantillonneur se fige (plus de relevé de niveaux depuis 15 s) | l'exécuteur le note « ATTENTION » et s'arrête avec le code 1, puis launchd le relance ; dans la page, l'échantillonneur redémarre, et le superviseur voit une page « bloquée » |
+| La fermeture de la sortie ne répond pas à l'arrêt (plus de 5 s) | l'exécuteur le note « ATTENTION », sort sans attendre la carte avec le code 1, et launchd le relance |
 | Le contexte audio est suspendu (réveil, carte revenue) | il est relancé (toutes les 5 s dans la page) |
 | La carte son change (nombre de voies) | dans la page, l'échantillonneur redémarre et route à nouveau ses 16 voies |
 | La page ne joue pas | le superviseur bascule sur l'exécuteur headless |
@@ -418,7 +419,7 @@ Chacune doit se voir dans le journal, puis se réparer seule :
 ### Réglages de macOS pour une installation permanente
 
 - **Ouverture de session automatique** pour le compte de l'installation (Réglages › Utilisateurs et groupes), et redémarrage automatique après une coupure de courant.
-- **Veille** : la mise en veille de l'ordinateur désactivée, et `--eveille` (`caffeinate`) pour l'exécuteur.
+- **Veille** : la mise en veille de l'ordinateur désactivée, et `--eveille` (`caffeinate`) pour l'exécuteur. Sur un portable, `caffeinate` n'empêche pas la veille quand on ferme le couvercle sur batterie. Le 27 novembre 2026, deux essais se sont arrêtés ainsi. La surveillance du rendu s'est déclenchée pendant un bref réveil, au cours duquel macOS fait tourner les programmes sans la carte son. La fermeture du contexte audio a ensuite attendu le réveil complet, 6 h puis 8 h plus tard. Pour un essai sur un portable, il faut laisser le couvercle ouvert, ou brancher le secteur et un écran externe.
 - **Mises à jour** : les mises à jour automatiques de macOS désactivées ou planifiées hors des heures d'ouverture. Pour Chrome en kiosque, prévoir de vérifier la page après chaque mise à jour (autorisation MIDI, autoplay).
 - **Notifications** : désactivées (mode Ne pas déranger permanent), pour qu'aucune fenêtre ne passe devant le kiosque.
 - **Cache du SoundFont dans la page** : le navigateur peut refuser de le garder de façon persistante (`navigator.storage.persist`), et le journal le signale. L'adresse `?sf2=…` le recharge alors au démarrage.

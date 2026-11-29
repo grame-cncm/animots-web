@@ -41,6 +41,12 @@
  * Avec l'échantillonneur, si le rendu audio ne renvoie plus de relevé de niveaux pendant 15 s
  * (carte son disparue, fil audio arrêté), l'exécuteur le note dans le journal et s'arrête avec
  * le code 1 : launchd (KeepAlive) le relance, alors que le battement, lui, aurait continué.
+ *
+ * La fermeture de la sortie est bornée à 5 s (`FERMETURE_MAX`). node-web-audio-api ne termine
+ * `close()` que quand la carte son répond : le 27 novembre 2026, Mac en veille couvercle fermé,
+ * l'arrêt a attendu 6 h, puis 8 h, le réveil complet. Au-delà de la borne, l'exécuteur l'écrit
+ * (« ATTENTION ») et sort avec le code 1 sans attendre la carte : launchd le relance aussitôt,
+ * plutôt que le chien de garde deux à trois minutes plus tard.
  */
 
 import { appendFileSync, writeFileSync, existsSync, readFileSync } from 'node:fs';
@@ -121,6 +127,26 @@ export function ligneMesures({ parties, depuis, notesActives, retard, memoire = 
   const heures = (depuis / 3600000).toFixed(2);
   return `mesures : mémoire ${mo(memoire.rss)} Mo (tas ${mo(memoire.heapUsed)} Mo), ${parties} parties calculées en ${heures} h, `
     + `${notesActives} notes actives${retard === null ? '' : `, retard maximal ${retard.toFixed(1)} ms`}`;
+}
+
+/** Attente maximale de la fermeture de la sortie (ports MIDI ou contexte audio) à l'arrêt (ms). */
+export const FERMETURE_MAX = 5000;
+
+/**
+ * Attend la fermeture d'une sortie, au plus `delai` millisecondes.
+ * @param {() => (Promise<void>|void)} fermer Fermeture de la sortie (`sink.close`).
+ * @param {number} [delai=FERMETURE_MAX] Attente maximale (ms).
+ * @returns {Promise<string|null>} null si la sortie s'est fermée à temps, sinon la raison de
+ *   l'abandon (délai dépassé ou erreur de la fermeture).
+ */
+export function fermerAvecDelai(fermer, delai = FERMETURE_MAX) {
+  return new Promise((resolve) => {
+    const minuterie = setTimeout(() => resolve(`la fermeture de la sortie ne répond pas depuis ${delai / 1000} s`), delai);
+    Promise.resolve().then(fermer).then(
+      () => { clearTimeout(minuterie); resolve(null); },
+      (e) => { clearTimeout(minuterie); resolve(`la fermeture de la sortie a échoué : ${e?.message ?? e}`); },
+    );
+  });
 }
 
 /**
@@ -237,7 +263,11 @@ export async function main(o) {
     if (mesures) clearInterval(mesures);
     if (surveillance) clearInterval(surveillance);
     setTimeout(async () => {
-      await sink.close();
+      const abandon = await fermerAvecDelai(() => sink.close());
+      if (abandon) {
+        log(`ATTENTION : ${abandon} : sortie forcée`);
+        process.exitCode = 1;
+      }
       const detail = [
         `${sink.sent} messages envoyés`,
         ...(typeof sink.maxLate === 'number' ? [`retard maximal ${Math.max(retardMax, sink.maxLate).toFixed(1)} ms`] : []),

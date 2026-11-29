@@ -1,7 +1,8 @@
 /**
  * @file Tests de l'exécuteur headless : file d'attente datée de la sortie Node
  * (output/node-midi.js), options et sessions simulées de scripts/headless.js, et échantillonneur
- * intégré sous Node, muet (sauté si node-web-audio-api manque).
+ * intégré sous Node, muet (sauté si node-web-audio-api manque), et fermeture bornée de la sortie
+ * à l'arrêt.
  *
  * Les sessions simulées n'ouvrent aucun port MIDI : les tests ne touchent pas à la configuration
  * MIDI de la machine. L'essai avec de vrais ports virtuels CoreMIDI se fait à la main (README).
@@ -15,7 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ScheduledSink } from '../output/node-midi.js';
-import { parseArgs, ligneMesures, demarragesPrecedents } from '../scripts/headless.js';
+import { parseArgs, ligneMesures, demarragesPrecedents, fermerAvecDelai, FERMETURE_MAX } from '../scripts/headless.js';
 import { writeSoundFont, mergeGerland } from '../scripts/soundfont.js';
 import { convertWithMossFile } from './soundfont-fixture.js';
 
@@ -176,4 +177,20 @@ test('mesures et démarrages : lignes périodiques dans le journal, relance comp
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('fermerAvecDelai : une fermeture qui ne répond jamais est abandonnée après le délai', async () => {
+  // le 27 novembre 2026, close() du contexte audio a attendu 6 h le réveil de la machine
+  assert.equal(FERMETURE_MAX, 5000);
+  const raison = await fermerAvecDelai(() => new Promise(() => {}), 30);
+  assert.match(raison, /la fermeture de la sortie ne répond pas depuis 0\.03 s/);
+});
+
+test('fermerAvecDelai : fermeture à temps, synchrone ou non, et fermeture qui échoue', async () => {
+  let fermee = false;
+  assert.equal(await fermerAvecDelai(async () => { await new Promise((r) => setTimeout(r, 5)); fermee = true; }, 1000), null);
+  assert.ok(fermee);
+  assert.equal(await fermerAvecDelai(() => {}, 1000), null);
+  assert.match(await fermerAvecDelai(async () => { throw new Error('carte disparue'); }, 1000), /a échoué : carte disparue/);
+  assert.match(await fermerAvecDelai(() => { throw new Error('port fermé'); }, 1000), /a échoué : port fermé/);
 });
