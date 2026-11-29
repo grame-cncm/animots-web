@@ -381,9 +381,12 @@ Pendant l'essai, l'exécuteur écrit toutes les 10 minutes une ligne de mesures 
 - une relance ;
 - un arrêt inattendu ;
 - une alerte « ATTENTION » (partie muette, rendu bloqué, repli en stéréo) ;
-- une mémoire en hausse de plus de 10 % par jour ;
+- un tas JavaScript en hausse de plus de 10 % par jour (régression sur au moins six heures, hors chargement) ;
+- une mémoire résidente (RSS) qui dépasse, après la première heure, son pic du chargement ;
 - un retard de plus de 50 ms ;
 - un journal resté muet plus de trois périodes de mesures.
+
+La tendance du RSS est affichée sans donner d'alerte. Sous macOS, le système compresse les pages peu utilisées selon les besoins des autres programmes, si bien que le RSS varie sans qu'il y ait de fuite. Lors de l'essai du 28 novembre 2026 (24 h, échantillonneur), il a fait 302 Mo au chargement, 37 Mo au plus bas et 152 Mo à la fin, pendant que le tas restait entre 9 et 18 Mo. Une régression sur le RSS y voyait une hausse de 49 % par jour.
 
 **À faire sur la machine de l'installation**, avec sa carte son : 72 heures pour chaque mode utilisé (page en kiosque avec Kontakt, exécuteur avec Kontakt, exécuteur avec l'échantillonneur), puis `make rapport`.
 
