@@ -32,6 +32,7 @@ import { toSMF } from '../output/smf.js';
 import { RustySynthSink } from '../output/rustysynth.js';
 import { ZONE1, ZONE2, ZONE3 } from '../piece/gerland/config.js';
 import { initBanc } from './banc.js';
+import { lireTouches } from '../output/soundfont-touches.js';
 
 /**
  * Élément de la page par identifiant.
@@ -110,6 +111,13 @@ const sink = {
 let rs = null;
 /** @type {AudioContext | null} */
 let audio = null;
+/**
+ * Touches couvertes par le SoundFont de l'échantillonneur en marche, pour l'onglet Séquences.
+ * @type {{nom: string, touches: import('../output/soundfont-touches.js').TouchesSoundFont} | null}
+ */
+let soundfontTouches = null;
+/** @type {ReturnType<typeof initBanc> | null} Onglet Séquences (déclaré ici : l'échantillonneur le prévient dès le chargement). */
+let banc = null;
 /** Voies de la carte son au démarrage de l'échantillonneur (pour repérer un changement de carte). */
 let voiesCarte = 0;
 
@@ -159,11 +167,17 @@ async function startSampler() {
   const name = decodeURIComponent(sf.name);
   rsStatus(`Chargement de ${name}…`);
   try {
+    // Touches couvertes, pour l'onglet Séquences : lues avant la création de la sortie, qui peut
+    // transférer les octets au worklet. Une erreur ici n'empêche pas l'échantillonneur de jouer.
+    let touches = null;
+    try { touches = lireTouches(sf.bytes); } catch (e) { journal(`touches du SoundFont illisibles (onglet Séquences) : ${e.message}`, true); }
     audio = new AudioContext({ latencyHint: 'playback' });
     const wasm = await fetch('../output/rustysynth/rustysynth_wasm.wasm').then((r) => r.arrayBuffer());
     const r = await RustySynthSink.create(audio, { sf2: sf.bytes, wasm, processorUrl: '../output/rustysynth/rustysynth-processor.js' });
     rs = r.sink;
     voiesCarte = r.max;
+    soundfontTouches = touches ? { nom: name, touches } : null;
+    banc?.soundfont();
     // le navigateur peut effacer le cache quand l'espace manque : on lui demande de le garder
     navigator.storage?.persist?.().then((ok) => { if (!ok) journal('le navigateur n’a pas accepté de garder le SoundFont en cache de façon persistante', true); }).catch(() => {});
     const voies = r.separees ? `16 voies séparées (la carte en a ${r.max})` : `carte à ${r.max} voies : les 16 enceintes sont repliées en stéréo`;
@@ -184,6 +198,7 @@ async function startSampler() {
  */
 function stopSampler() {
   rs = null;
+  if (soundfontTouches) { soundfontTouches = null; banc?.soundfont(); }
   audio?.close().catch(() => {});
   audio = null;
 }
@@ -325,8 +340,6 @@ const player = new Player({
 let currentEssai = '';
 /** Texte de l'état « unique » : un essai, ou une séquence jouée par l'onglet Séquences. */
 let texteUnique = 'Essai en cours';
-/** @type {ReturnType<typeof initBanc> | null} Onglet Séquences. */
-let banc = null;
 
 /**
  * Montre l'état du lecteur : ligne d'état, et boutons de lecture utilisables ou non.
@@ -504,6 +517,7 @@ banc = initBanc({
     showState(player.state);
   },
   sortie: sortieChoisie,
+  soundfont: () => soundfontTouches,
   depart: reglagesAdresse(),
   adresse(p) {
     if (ongletOuvert() !== 'sequences') return;

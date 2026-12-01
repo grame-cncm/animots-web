@@ -10,6 +10,10 @@
  *   d'où jouer (extrait de la partition, CC9 du multi compris).
  * - Lecture par le lecteur de la page (`ui/app.js`), donc vers les sorties de l'onglet
  *   Installation, comme un essai : elle n'est possible que si rien ne joue.
+ * - Couverture par le SoundFont de l'échantillonneur, quand il est en marche : notes qui ont un
+ *   échantillon, et, pour les autres, port, groupe et touches. Sur la partition, une note sans
+ *   échantillon est dessinée en contour : le SoundFont du multi n'a pas tous les échantillons de
+ *   2013, et une séquence peut y être presque muette (la 19 avec la graine 2013, la 14...).
  * - Banc complet : les 36 séquences sur plusieurs graines, avec erreurs, anomalies et parties vides.
  *
  * Rien n'est calculé avant la première ouverture de l'onglet : une machine d'installation qui
@@ -17,7 +21,8 @@
  */
 
 import { PPQ } from '../core/index.js';
-import { calculSequence, infoSequence, resume, extrait, nomCanal } from '../piece/gerland/banc.js';
+import { calculSequence, infoSequence, resume, extrait, nomCanal, couverture } from '../piece/gerland/banc.js';
+import { aEchantillon } from '../output/soundfont-touches.js';
 import { toSMF } from '../output/smf.js';
 
 /**
@@ -105,19 +110,24 @@ function preparer(cv, w, h) {
  * @param {(score: import('../core/score.js').Score, libelle: string) => void} options.jouer Joue
  *   une partition une fois, comme un essai.
  * @param {() => string} options.sortie Description de la sortie choisie dans l'onglet Installation.
+ * @param {() => ({nom: string, touches: import('../output/soundfont-touches.js').TouchesSoundFont} | null)} options.soundfont
+ *   SoundFont de l'échantillonneur en marche, ou null.
  * @param {URLSearchParams} options.depart Réglages donnés par l'adresse (`seq`, `graine`, `fin`, `depuis`).
  * @param {(p: URLSearchParams) => void} options.adresse Reçoit les réglages courants, pour l'adresse.
- * @returns {{montrer: () => void, etat: (state: string) => void, appliquer: (p: URLSearchParams) => void}}
+ * @returns {{montrer: () => void, etat: (state: string) => void, appliquer: (p: URLSearchParams) => void, soundfont: () => void}}
  *   `montrer` à l'ouverture de l'onglet ; `etat` à chaque changement d'état du lecteur ;
- *   `appliquer` pour des réglages venus d'une nouvelle adresse (`seq`, `graine`, `fin`, `depuis`).
+ *   `appliquer` pour des réglages venus d'une nouvelle adresse (`seq`, `graine`, `fin`, `depuis`) ;
+ *   `soundfont` quand l'échantillonneur démarre ou s'arrête.
  */
-export function initBanc({ player, sim, journal, jouer: jouerPartition, sortie, depart, adresse }) {
+export function initBanc({ player, sim, journal, jouer: jouerPartition, sortie, soundfont, depart, adresse }) {
   /** Numéro de la séquence choisie. */
   let num = Math.min(36, Math.max(1, Math.round(Number(depart.get('seq'))) || 2));
   /** @type {import('../piece/gerland/banc.js').Calcul | null} */
   let calcul = null;
   /** @type {import('../piece/gerland/banc.js').Resume | null} */
   let res = null;
+  /** @type {import('../piece/gerland/banc.js').Couverture | null} Couverture par le SoundFont en marche. */
+  let cov = null;
   /** Date d'où jouer (ticks). */
   let tickDepuis = 0;
   /** @type {(tick: number) => number} Conversion ticks -> secondes de la partition courante. */
@@ -248,6 +258,7 @@ export function initBanc({ player, sim, journal, jouer: jouerPartition, sortie, 
     $('b-r-hauteurs').textContent = res.hauteurs ? `${res.hauteurs[0]} à ${res.hauteurs[1]}` : '—';
     $('b-r-calcul').textContent = `${calcul.ms < 10 ? calcul.ms.toFixed(1) : Math.round(calcul.ms)} ms`;
     montrerAnomalies();
+    majCouverture();
     dessiner();
     majAdresse();
     journal(`banc : séquence ${num}, graine ${graine}, fin ${fins} : ${nombre(res.notes)} notes, ${mmss(res.secondes)}`
@@ -282,6 +293,53 @@ export function initBanc({ player, sim, journal, jouer: jouerPartition, sortie, 
       const ul = document.createElement('ul');
       for (const w of res.avertissements.slice(0, 50)) { const li = document.createElement('li'); li.textContent = w; ul.append(li); }
       if (res.avertissements.length > 50) { const li = document.createElement('li'); li.textContent = `… et ${res.avertissements.length - 50} autres`; ul.append(li); }
+      box.append(ul);
+    }
+  }
+
+  /**
+   * Couverture d'une partition par le SoundFont en marche, ou null sans échantillonneur.
+   * @param {import('../core/score.js').Score} score
+   * @returns {import('../piece/gerland/banc.js').Couverture | null}
+   */
+  function couvertureDe(score) {
+    const sf = soundfont();
+    return sf ? couverture(score, (b, p, k, v) => aEchantillon(sf.touches, b, p, k, v)) : null;
+  }
+
+  /**
+   * Calcule et montre la couverture de la partition par le SoundFont de l'échantillonneur.
+   * @returns {void}
+   */
+  function majCouverture() {
+    const box = $('b-couverture');
+    box.replaceChildren();
+    box.className = 'couverture';
+    const sf = soundfont();
+    cov = calcul ? couvertureDe(calcul.score) : null;
+    $('b-legende-muette').hidden = !cov;
+    if (!sf || !cov) {
+      box.classList.add('inactive');
+      box.textContent = 'Échantillons : activer l’échantillonneur intégré (onglet Installation) pour savoir quelles notes ont un échantillon dans le SoundFont.';
+      return;
+    }
+    const tete = document.createElement('div');
+    if (cov.notes === 0) tete.textContent = `${sf.nom} : aucune note à jouer.`;
+    else {
+      const pct = Math.round((100 * cov.sonnent) / cov.notes);
+      tete.textContent = `${sf.nom} : ${nombre(cov.sonnent)} notes sur ${nombre(cov.notes)} ont un échantillon (${pct} %).`;
+      if (cov.sonnent === 0) { box.classList.add('muette'); tete.textContent += ' La séquence est muette avec ce SoundFont.'; }
+      else if (cov.manques.length) box.classList.add('partielle');
+    }
+    box.append(tete);
+    const lignes = cov.manques.map((m) => {
+      const t = m.touches.slice(0, 8).join(', ') + (m.touches.length > 8 ? '…' : '');
+      return `port ${m.port}, P${m.groupe} : ${nombre(m.notes)} note(s) sans échantillon (touche${m.touches.length > 1 ? 's' : ''} ${t})${m.sansPreset ? ' ; preset absent du SoundFont' : ''}`;
+    });
+    if (cov.portC) lignes.push(`port C : ${nombre(cov.portC)} note(s) ignorées par l’échantillonneur (anomalie de la séquence 21)`);
+    if (lignes.length) {
+      const ul = document.createElement('ul');
+      for (const l of lignes) { const li = document.createElement('li'); li.textContent = l; ul.append(li); }
       box.append(ul);
     }
   }
@@ -330,13 +388,20 @@ export function initBanc({ player, sim, journal, jouer: jouerPartition, sortie, 
       if (i) { g.fillStyle = couleur('--doux'); g.fillRect(0, i * 16 * LIGNE, largeur, 1); }
     });
 
-    // notes
+    // notes ; en contour, celles qui n'ont pas d'échantillon dans le SoundFont en marche
     for (const n of calcul.score.notes()) {
       const i = ports.indexOf(n.port);
       if (i < 0) continue;
-      g.fillStyle = couleurPort(n.port);
-      g.globalAlpha = 0.25 + 0.75 * Math.min(1, n.vel / 127);
-      g.fillRect(xDe(n.tick), (i * 16 + n.chan) * LIGNE + 1, Math.max(1.5, n.dur * geo.parTick), LIGNE - 2);
+      const x = xDe(n.tick), y = (i * 16 + n.chan) * LIGNE + 1, w = Math.max(1.5, n.dur * geo.parTick);
+      if (cov?.muettes.has(n)) {
+        g.strokeStyle = couleurPort(n.port);
+        g.globalAlpha = 0.55;
+        g.strokeRect(x + 0.5, y + 0.5, Math.max(1, w - 1), LIGNE - 3);
+      } else {
+        g.fillStyle = couleurPort(n.port);
+        g.globalAlpha = 0.25 + 0.75 * Math.min(1, n.vel / 127);
+        g.fillRect(x, y, w, LIGNE - 2);
+      }
     }
     g.globalAlpha = 1;
 
@@ -561,10 +626,11 @@ export function initBanc({ player, sim, journal, jouer: jouerPartition, sortie, 
     tbody.replaceChildren();
     for (const b of boutons) b?.classList.remove('ok', 'connue', 'probleme');
     const t0 = performance.now();
+    const avecSoundfont = Boolean(soundfont());
     let problemes = 0, faites = 0;
     for (let s = 1; s <= 36 && !bancInterrompu; s++) {
       $('b-banc-etat').textContent = `séquence ${s} sur 36…`;
-      const a = { d: [Infinity, -Infinity], notes: [Infinity, -Infinity], poly: 0, ms: 0, multis: new Set(), erreurs: 0, inconnues: 0, connues: 0, vides: 0, premier: /** @type {number|null} */ (null) };
+      const a = { d: [Infinity, -Infinity], notes: [Infinity, -Infinity], poly: 0, ms: 0, multis: new Set(), erreurs: 0, inconnues: 0, connues: 0, vides: 0, premier: /** @type {number|null} */ (null), pct: [Infinity, -Infinity] };
       for (let k = 0; k < n && !bancInterrompu; k++) {
         const graine = (premiere + k) >>> 0;
         const c = calculSequence(s, { graine });
@@ -578,6 +644,11 @@ export function initBanc({ player, sim, journal, jouer: jouerPartition, sortie, 
         if (r.inconnus.length) a.inconnues++;
         if (r.avertissements.length > r.inconnus.length) a.connues++;
         if (c.score.end === 0) a.vides++;
+        const cv = avecSoundfont ? couvertureDe(c.score) : null;
+        if (cv && cv.notes) {
+          const pct = (100 * cv.sonnent) / cv.notes;
+          a.pct = [Math.min(a.pct[0], pct), Math.max(a.pct[1], pct)];
+        }
         if ((c.erreur || r.inconnus.length) && a.premier === null) a.premier = graine;
         if (k % 4 === 3) await pause();
       }
@@ -600,7 +671,9 @@ export function initBanc({ player, sim, journal, jouer: jouerPartition, sortie, 
       const cells = [
         [String(s), ''], [info.commentaire[0].replace(/\s+/g, ' '), 'contenu'], [[...a.multis].join(', '), ''],
         [plage(a.d[0], a.d[1]), 'nb'], [plage(a.notes[0], a.notes[1], nombre), 'nb'], [String(a.poly), 'nb'],
-        [`${a.ms.toFixed(1)} ms`, 'nb'], [texte, `resultat ${etatSeq}`],
+        [`${a.ms.toFixed(1)} ms`, 'nb'],
+        a.pct[1] < 0 ? ['—', 'nb'] : [`${plage(a.pct[0], a.pct[1])} %${a.pct[1] === 0 ? ' (muette)' : ''}`, `nb${a.pct[1] === 0 ? ' muette' : ''}`],
+        [texte, `resultat ${etatSeq}`],
       ];
       for (const [t, cls] of cells) { const td = document.createElement('td'); td.textContent = t; if (cls) td.className = cls; tr.append(td); }
       tr.addEventListener('click', () => {
@@ -653,6 +726,11 @@ export function initBanc({ player, sim, journal, jouer: jouerPartition, sortie, 
       }
     },
     etat,
+    soundfont() {
+      if (!pret) return;
+      majCouverture();
+      dessiner();
+    },
     appliquer(p) {
       if (pret) appliquer(p); else enAttente = p;
     },

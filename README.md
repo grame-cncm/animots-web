@@ -25,7 +25,7 @@ Portage en JavaScript d'**Animots**, l'installation sonore du Parc de Gerland (2
 | 6 | Exploitation continue : exécuteur Node headless, launchd, chien de garde | **exécuteur fait** ; essais accélérés faits (450 h de parties, 12 h de son, voir « Robustesse ») ; essai réel de 72 h et essai avec Kontakt à faire |
 | — | Échantillonneur intégré (RustySynth), à la place de Kontakt | **prototype** : page et exécuteur, SoundFont du multi ; 299 échantillons du multi introuvables, pas encore essayé sur une carte 16 voies |
 
-La suite compte 271 tests (`npm test`).
+La suite compte 273 tests (`npm test`).
 
 ## Lancer les tests
 
@@ -163,7 +163,7 @@ Le fichier produit garde :
 
 RustySynth n'applique que 40 % de l'atténuation SF2, et il ne dépasse pas 0 dB de gain. Le script écrit donc 2,5 fois l'atténuation voulue, puis décale toutes les valeurs pour que la plus petite soit nulle. Il note dans le commentaire du fichier le gain à rendre (`animots-gain-db=6.28` pour le multi), et la sortie l'applique au volume général. Une variante d'échantillon de Kontakt ne diffère que par sa boucle (`A_ 14` : 14 trames). Le script la recale par les décalages de boucle de la zone. Le SoundFont n'est pas dans le dépôt : il se fabrique à partir de la conversion.
 
-**Échantillons manquants.** Le multi en référence 753, et 299 sont introuvables sur cette machine. Toute la couche P4 est perdue (Voix et Cecilia2), ainsi que les voix de P5, les sons Rivière et la moitié du Guiro de P1. Les essais Cercle1 (touche 69) et Tutti (touche 48) jouent justement des touches perdues de P1 : ils restent muets tant que ces fichiers n'ont pas été retrouvés.
+**Échantillons manquants.** Le multi en référence 753, et 299 sont introuvables sur cette machine. Toute la couche P4 est perdue (Voix et Cecilia2), ainsi que les voix de P5, les sons Rivière et la moitié du Guiro de P1. Les quatre essais jouent des touches perdues de P1 (Cercle1 : 69, Cercle2 : 72, Tutti : 48, Alterne : 7) : ils restent muets tant que ces fichiers n'ont pas été retrouvés.
 
 L'instance n sort sur la voie n de la carte son. Si la carte a moins de 16 voies, les enceintes sont repliées en stéréo, et le journal le signale. Arrêter vide aussi la file du worklet.
 
@@ -432,12 +432,24 @@ La page du lecteur a deux onglets : **Installation**, ouvert par défaut, et **S
 - **Calcul.** Graine (2013 par défaut, boutons −, + et Hasard) et fin en noires (tirée si le champ est vide). Le calcul est celui de `npm run export:mid` (`piece/gerland/banc.js`) : ce n'est donc pas la partie que l'installation jouerait avec la même graine, où le tirage de la séquence passe avant. Il ne touche ni à l'aléa ni aux flux partagés de l'installation, et peut donc se faire pendant qu'elle joue. L'onglet affiche la durée, le nombre de notes, la polyphonie maximale, le multi (valeurs de CC9 envoyées sur A et B, avec un signal si le commentaire d'origine annonce un autre multi), les hauteurs extrêmes et le temps de calcul. Une erreur de calcul, une anomalie (connue ou non) ou une partition vide sont signalées.
 - **Partition.** Une ligne par enceinte et par port (A1 à A16, B1 à B16, et C1 à C16 pour l'anomalie de la séquence 21), le temps de gauche à droite, l'opacité suivant la vélocité. Un clic choisit le point d'où jouer.
 - **Lecture.** Par le lecteur de la page et vers les sorties de l'onglet Installation, comme un essai : Jouer n'est possible que si rien ne joue, et pendant la lecture Démarrer est grisé. L'état affiche « Séquence N en cours », et les enceintes de l'onglet Installation s'allument. Jouer depuis un point donné envoie d'abord les CC9 du multi, puis les notes attaquées après ce point. Le curseur avance sur la partition et les canaux qui sonnent s'allument.
-- **Banc complet.** Les 36 séquences sur N graines (20 par défaut, en un peu plus d'une seconde) : durées, notes, polyphonie, multi, temps de calcul maximal, erreurs, anomalies et parties vides. Une ligne du tableau ouvre la séquence, avec la graine du premier problème.
+- **Échantillons.** Quand l'échantillonneur intégré est en marche, l'onglet dit combien de notes de la partition ont un échantillon dans le SoundFont chargé et, pour les autres, sur quel port, dans quel groupe et sur quelles touches (`output/soundfont-touches.js` lit les zones du SF2, `couverture` dans `piece/gerland/banc.js` suit les CC9 de chaque canal, avec la correspondance de la sortie RustySynth). Sur la partition, une note sans échantillon est dessinée en contour. Une séquence entièrement muette est signalée. Avec le SoundFont du multi, il manque des échantillons (voir « Échantillons manquants »), et une séquence peut sembler ne plus jouer : la 19 avec la graine 2013 n'a d'échantillon que pour 112 notes sur 677, toutes sur une seule touche à vélocité 25, la première à 24 s.
+- **Banc complet.** Les 36 séquences sur N graines (20 par défaut, en un peu plus d'une seconde) : durées, notes, polyphonie, multi, temps de calcul maximal, part des notes qui ont un échantillon (si l'échantillonneur est en marche), erreurs, anomalies et parties vides. Une ligne du tableau ouvre la séquence, avec la graine du premier problème.
 - **Adresse.** `ui/#sequences&seq=N&graine=G&fin=F&depuis=S` rouvre l'onglet sur le même calcul (bouton « Copier le lien »). `?demarrer` ouvre toujours l'onglet Installation.
 - **Export.** Le bouton Exporter télécharge le `.mid` de la partition calculée, identique à celui de `npm run export:mid`.
 - **Journal.** Le journal, sous les onglets, est commun aux deux.
 
-Rien n'est calculé avant la première ouverture de l'onglet : une machine d'installation qui reste sur l'onglet Installation ne fait aucun calcul de plus.
+Rien n'est calculé avant la première ouverture de l'onglet : une machine d'installation qui reste sur l'onglet Installation ne fait aucun calcul de plus. La lecture des zones du SoundFont (24 ms pour le multi) ne peut pas empêcher l'échantillonneur de démarrer : une erreur est seulement notée au journal.
+
+**Part des notes qui ont un échantillon dans le SoundFont du multi** (graines 1 à 20, en %) :
+
+| Séquences | Part |
+|---|---|
+| 2, 3, 5, 11, 26, 27, 29, 30, 31, 32 | 85 à 100 |
+| 7, 9, 20, 33, 34, 36 | 58 à 100 |
+| 4, 6, 8 | 56 à 74 |
+| 10, 12, 21, 22, 24 | 31 à 51 |
+| 13, 16, 18, 19, 23, 25, 28, 35 | 6 à 63, le plus souvent moins de 20 |
+| 14, 15, 17 | 0 : muettes (P4 sur le port B ; pour la 14, aussi les touches 126 et 127 de P2 sur le port A) |
 
 Vérifié dans le navigateur intégré à l'application Claude, en lecture simulée : passage d'un onglet à l'autre et ouverture par l'adresse, partition de la séquence 21 sur trois ports, lecture depuis un point choisi, boutons des deux onglets pendant une séquence et pendant l'installation, calcul pendant l'installation sans l'interrompre, banc complet de 36 × 20 calculs sans erreur, écran de 375 px. Pas encore essayé vers Kontakt ni par l'échantillonneur.
 
@@ -504,6 +516,7 @@ output/
   simulated.js            sortie simulée (aucun son, sert à l'affichage et aux essais)
   rustysynth.js           sortie vers l'échantillonneur intégré (prototype)
   rustysynth-node.js      échantillonneur intégré sous Node (node-web-audio-api), pour l'exécuteur headless
+  soundfont-touches.js    touches et vélocités qui ont un échantillon dans un SF2 (onglet Séquences)
   rustysynth/             worklet, module WebAssembly et licence MIT de RustySynth (copiés par make rustysynth, ne pas modifier ici)
   ticker.js, ticker-worker.js  battement de l'ordonnanceur (Worker, ou setInterval en repli)
   smf.js                  export en fichier MIDI standard, et relecture pour vérification

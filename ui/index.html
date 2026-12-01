@@ -127,12 +127,13 @@
           <div><span class="etiquette">Calcul</span><strong id="b-r-calcul">—</strong></div>
         </div>
         <div id="b-anomalies" class="anomalies" hidden></div>
+        <div id="b-couverture" class="couverture inactive"></div>
         <div class="rouleau" id="b-rouleau">
           <canvas id="b-notes" aria-label="Partition : une ligne par enceinte et par port, le temps de gauche à droite"></canvas>
           <canvas id="b-curseur" aria-hidden="true"></canvas>
         </div>
         <div class="pied-encours">
-          <p class="note legende"><span><span class="pastille a"></span> port A</span> <span><span class="pastille b"></span> port B</span> <span><span class="pastille c"></span> port C (hors multi)</span> <span>opacité : vélocité</span></p>
+          <p class="note legende"><span><span class="pastille a"></span> port A</span> <span><span class="pastille b"></span> port B</span> <span><span class="pastille c"></span> port C (hors multi)</span> <span>opacité : vélocité</span> <span id="b-legende-muette" hidden><span class="pastille contour"></span> contour : sans échantillon dans le SoundFont</span></p>
           <p id="b-survol" class="note survol" aria-live="off"></p>
         </div>
       </section>
@@ -148,11 +149,11 @@
         </div>
         <div class="tableau">
           <table id="b-table">
-            <thead><tr><th>Séq.</th><th>Contenu</th><th>Multi</th><th class="nb">Durée (s)</th><th class="nb">Notes</th><th class="nb">Polyph.</th><th class="nb">Calcul max.</th><th>Résultat</th></tr></thead>
+            <thead><tr><th>Séq.</th><th>Contenu</th><th>Multi</th><th class="nb">Durée (s)</th><th class="nb">Notes</th><th class="nb">Polyph.</th><th class="nb">Calcul max.</th><th class="nb" title="Notes qui ont un échantillon dans le SoundFont de l’échantillonneur (s’il est en marche)">Échantillons</th><th>Résultat</th></tr></thead>
             <tbody></tbody>
           </table>
         </div>
-        <p class="note">Chaque séquence est calculée sur chaque graine, avec la fin tirée. Une ligne ouvre la séquence, avec la graine du premier problème s'il y en a un.</p>
+        <p class="note">Chaque séquence est calculée sur chaque graine, avec la fin tirée. La colonne Échantillons ne se remplit que si l'échantillonneur est en marche. Une ligne ouvre la séquence, avec la graine du premier problème s'il y en a un.</p>
       </section>
 
     </div>

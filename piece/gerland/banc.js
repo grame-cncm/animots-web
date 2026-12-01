@@ -202,3 +202,73 @@ export function extrait(score, tick) {
   }
   return out;
 }
+
+/**
+ * Notes sans échantillon d'un groupe du multi, sur un port.
+ * @typedef {object} Manque
+ * @property {string} port « A » ou « B ».
+ * @property {number} groupe Groupe du multi (1 à 6, P1 à P6).
+ * @property {number} notes Nombre de notes sans échantillon.
+ * @property {Array<number>} touches Leurs hauteurs, des plus fréquentes aux plus rares.
+ * @property {boolean} sansPreset Le SoundFont n'a pas le preset de ce groupe (pour au moins une
+ *   enceinte) : ce que jouerait l'échantillonneur n'est alors pas connu.
+ */
+
+/**
+ * Couverture d'une partition par un SoundFont.
+ * @typedef {object} Couverture
+ * @property {number} notes Notes des ports A et B (les seuls que joue l'échantillonneur).
+ * @property {number} sonnent Celles qui ont un échantillon.
+ * @property {number} portC Notes du port C, ignorées par l'échantillonneur (séquence 21).
+ * @property {Array<Manque>} manques Notes sans échantillon, par port et par groupe, les plus
+ *   nombreuses d'abord.
+ * @property {Set<object>} muettes Les notes (objets de `score.notes()`) sans échantillon.
+ */
+
+/**
+ * Dit quelles notes d'une partition ont un échantillon, avec la correspondance de la sortie
+ * RustySynth (`output/rustysynth.js`) : enceinte c du port p → banque `16 p + c` ; groupe Pn
+ * (CC9 de valeur n, P1 avant tout CC9) → programme n − 1. Le CC9 d'un canal vaut pour les notes
+ * de même date et suivantes, comme dans l'ordre des messages (`Score#messages`).
+ * @param {Score} score
+ * @param {(banque: number, programme: number, touche: number, velocite: number) => boolean | null} aEchantillon
+ *   Réponse du SoundFont (`output/soundfont-touches.js`) : null si le preset manque.
+ * @returns {Couverture}
+ */
+export function couverture(score, aEchantillon) {
+  /** @type {Map<number, Array<[number, number]>>} CC9 de chaque canal (16 port + canal) : [date, groupe]. */
+  const cc9 = new Map();
+  for (const e of score.events) {
+    if (e.type !== 'cc' || e.ctrl !== 9 || e.port > 1) continue;
+    const k = e.port * 16 + e.chan;
+    if (!cc9.has(k)) cc9.set(k, []);
+    cc9.get(k).push([e.tick, Math.min(6, Math.max(1, Math.round(e.value)))]);
+  }
+  for (const l of cc9.values()) l.sort((a, b) => a[0] - b[0]); // tri stable : l'ordre d'écriture à date égale
+  /** @type {Map<string, {port: string, groupe: number, notes: number, touches: Map<number, number>, sansPreset: boolean}>} */
+  const parGroupe = new Map();
+  const muettes = new Set();
+  let notes = 0, sonnent = 0, portC = 0;
+  for (const n of score.notes()) {
+    if (n.port > 1) { portC++; continue; }
+    notes++;
+    const k = n.port * 16 + n.chan;
+    let groupe = 1;
+    for (const [t, g] of cc9.get(k) ?? []) { if (t > n.tick) break; groupe = g; }
+    const touche = Math.max(0, Math.min(127, n.pitch)), vel = Math.max(1, Math.min(127, Math.round(n.vel)));
+    const r = aEchantillon(k, groupe - 1, touche, vel);
+    if (r) { sonnent++; continue; }
+    muettes.add(n);
+    const cle = `${n.port}:${groupe}`;
+    if (!parGroupe.has(cle)) parGroupe.set(cle, { port: 'AB'[n.port], groupe, notes: 0, touches: new Map(), sansPreset: false });
+    const m = parGroupe.get(cle);
+    m.notes++;
+    m.touches.set(touche, (m.touches.get(touche) ?? 0) + 1);
+    if (r === null) m.sansPreset = true;
+  }
+  const manques = [...parGroupe.values()].sort((a, b) => b.notes - a.notes).map((m) => ({
+    port: m.port, groupe: m.groupe, notes: m.notes, sansPreset: m.sansPreset,
+    touches: [...m.touches].sort((a, b) => b[1] - a[1] || a[0] - b[0]).map(([t]) => t),
+  }));
+  return { notes, sonnent, portC, manques, muettes };
+}

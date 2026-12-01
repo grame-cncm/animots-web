@@ -61,6 +61,17 @@ code { font-family: var(--mono); font-size: .92em; }
 .occupe { color: var(--port-b); }
 .anomalies.erreur { color: var(--arret); background: color-mix(in srgb, var(--arret) 8%, transparent); box-shadow: inset 3px 0 0 var(--arret); }
 .anomalies ul { margin: 6px 0 0; padding-left: 18px; font-family: var(--mono); font-size: 12px; max-height: 120px; overflow: auto; }
+.couverture {
+  margin: 0 0 14px; padding: 10px 14px;
+  border-radius: 10px; font-size: 13px;
+  background: var(--fond-2); border: 1px solid var(--bord);
+}
+.couverture.inactive { color: var(--doux); }
+.couverture.partielle { box-shadow: inset 3px 0 0 var(--port-b); }
+.couverture.muette { color: var(--port-b); background: color-mix(in srgb, var(--port-b) 8%, transparent); box-shadow: inset 3px 0 0 var(--port-b); font-weight: 600; }
+.couverture ul { margin: 6px 0 0; padding-left: 18px; font-weight: 400; color: var(--texte); }
+td.muette { color: var(--port-b); font-weight: 600; }
+.pastille.contour { background: transparent; box-shadow: inset 0 0 0 1.5px var(--doux); border-radius: 3px; }
 .rouleau {
   position: relative;
   border: 1px solid var(--bord); border-radius: 12px; overflow: hidden;
