@@ -4,7 +4,8 @@
  * Produit, sous `piece/gerland/sequences/` :
  * - `sNN.js` : une séquence par fichier (`s01.js` à `s36.js`), avec son commentaire d'origine ;
  * - `essais.js` : les six essais de la fenêtre de commande ;
- * - `index.js` : les tables `SEQUENCES` (par numéro) et `ESSAIS` (par nom).
+ * - `index.js` : les tables `SEQUENCES` (par numéro) et `ESSAIS` (par nom), et `INFOS`, le
+ *   commentaire d'origine et les lignes du source de chaque séquence (banc d'essai des séquences).
  *
  * Tous ces fichiers portent la mention « généré » : on ne les modifie pas à la main, on corrige
  * le transpileur puis on régénère (`npm run transpile`). `tests/transpile.test.js` échoue si un
@@ -86,11 +87,16 @@ const GENERATED = [
 export function generate(text) {
   const { sequences, essais } = translate(text);
   const files = new Map();
+  /** @type {Array<string>} Entrées de la table INFOS de index.js. */
+  const infos = [];
 
   for (const t of sequences) {
     const title = t.header.find((h) => /Séquence\s+\d+/.test(h)) ?? `Séquence ${t.num}`;
     const file = `s${String(t.num).padStart(2, '0')}.js`;
     const header = t.header.filter((h) => !/^\(/.test(h) && h.trim() !== '');
+    const titre = title.replace(/^.*?(Séquence)/, '$1').trim();
+    const commentaire = header.filter((h) => h !== title).map((h) => h.trim());
+    infos.push(`  ${t.num}: { titre: ${JSON.stringify(titre)}, commentaire: ${JSON.stringify(commentaire)}, lignes: [${t.line}, ${t.endLine}] },`);
     const content = [
       '/**',
       ` * @file ${safe(title.replace(/^.*?(Séquence)/, '$1').trim())}.`,
@@ -145,6 +151,12 @@ export function generate(text) {
     '',
     '/** Essais par nom : `ESSAIS.cercle1(score)`. */',
     `export const ESSAIS = Object.freeze({\n${essais.map((t) => `  ${t.js},`).join('\n')}\n});`,
+    '',
+    '/**',
+    ' * Commentaire d\'origine de chaque séquence, sans sa ligne de titre, et lignes de sa fonction',
+    ' * dans le source : `INFOS[3].titre`, `INFOS[3].commentaire`, `INFOS[3].lignes`.',
+    ' */',
+    `export const INFOS = Object.freeze({\n${infos.join('\n')}\n});`,
     '',
   ].join('\n'));
 

@@ -103,15 +103,27 @@ h1 span {
 .etat:not([data-etat="arrêt"]) .voyant { background: var(--accent); opacity: 1; animation: pulsation 1.6s ease-in-out infinite; box-shadow: 0 0 0 4px var(--accent-voile); }
 
 /* ________________________________________________ grille et panneaux */
-/* deux colonnes égales : Sortie et Lecture se partagent la largeur ; une seule sur écran étroit */
+/* onglets (Installation, Séquences), puis le journal commun ; dans chaque onglet, deux
+   colonnes égales (Sortie et Lecture se partagent la largeur), une seule sur écran étroit */
 main {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 18px;
   padding: 4px 16px 48px;
   max-width: 1040px;
   margin: 0 auto;
 }
+.onglet { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; min-width: 0; }
+.onglet[hidden] { display: none; }
+.onglets {
+  justify-self: start;
+  display: flex; gap: 4px; padding: 4px;
+  border: 1px solid var(--bord); border-radius: 12px;
+  background: var(--fond-2);
+}
+.onglets button { border: none; background: transparent; padding: 8px 20px; border-radius: 9px; font-weight: 600; color: var(--doux); }
+.onglets button:hover:not([aria-selected="true"]) { background: color-mix(in srgb, var(--panneau) 60%, transparent); color: var(--texte); }
+.onglets button[aria-selected="true"] { background: var(--panneau); color: var(--texte); box-shadow: var(--ombre); }
 .panneau {
   background: var(--panneau);
   border: 1px solid var(--bord);
@@ -130,6 +142,7 @@ h2 {
 }
 h2::before { content: ""; width: 14px; height: 2px; border-radius: 2px; background: var(--accent); }
 .note { color: var(--doux); font-size: 13px; margin: 10px 0 0; }
+.note a { color: var(--accent); }
 .etiquette { display: block; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--doux); }
 
 /* ________________________________________________ champs et boutons */
@@ -303,7 +316,7 @@ button:disabled { cursor: not-allowed; opacity: .45; }
   .enceinte { max-width: none; }
 }
 @media (max-width: 680px) {
-  main { grid-template-columns: 1fr; }
+  .onglet { grid-template-columns: 1fr; }
   header { grid-template-columns: 1fr; padding-top: 24px; }
   h1 { font-size: 36px; }
   .etat { justify-self: start; }

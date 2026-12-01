@@ -19,26 +19,24 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
-import { seed, rnd, G, Score, PPQ, sharedGenerators } from '../core/index.js';
-import { SEQUENCES, ESSAIS } from '../piece/gerland/sequences/index.js';
-import { DUREES } from '../piece/gerland/config.js';
+import { PPQ } from '../core/index.js';
+import { ESSAIS } from '../piece/gerland/sequences/index.js';
+import { calculSequence } from '../piece/gerland/banc.js';
 import { toSMF, inspectSMF } from '../output/smf.js';
 
 const [num = '2', graine = '2013', finArg] = process.argv.slice(2);
-const sequence = SEQUENCES[num];
 const essai = ESSAIS[num];
-if (!sequence && !essai) {
-  console.error(`Inconnu : ${num}. Séquences 1 à 36, ou essais : ${Object.keys(ESSAIS).join(', ')}`);
+let calcul;
+try {
+  calcul = calculSequence(num, { graine: Number(graine), fin: finArg !== undefined ? Number(finArg) : undefined });
+} catch (e) {
+  console.error(e.message);
   process.exit(1);
 }
-
-seed(Number(graine));
-sharedGenerators.reset();
-const score = new Score();
-if (essai) essai(score);
-else {
-  const [min, max] = DUREES[num];
-  sequence(score, G(0), finArg !== undefined ? G(Number(finArg)) : rnd(min, max));
+const { score } = calcul;
+if (calcul.erreur) {
+  console.error(`erreur pendant le calcul : ${calcul.erreur}`);
+  process.exit(1);
 }
 
 const outDir = join(fileURLToPath(new URL('..', import.meta.url)), 'out');

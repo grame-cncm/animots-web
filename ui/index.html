@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Animots Gerland</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="banc.css">
 </head>
 <body>
   <header>
@@ -14,52 +15,147 @@
   </header>
 
   <main>
-    <section class="panneau" aria-labelledby="t-sortie">
-      <h2 id="t-sortie">Sortie</h2>
-      <p id="midi-statut" class="note">Recherche des sorties MIDI…</p>
-      <div class="ports">
-        <label>Port A <select id="port-a"></select></label>
-        <label>Port B <select id="port-b"></select></label>
-      </div>
-      <p class="note">Sans sortie choisie, la lecture est simulée : rien ne sonne, mais les enceintes s'allument.</p>
-      <div class="echantillonneur">
-        <label><input type="checkbox" id="rs-actif"> Échantillonneur intégré (RustySynth), à la place de Kontakt</label>
-        <label>SoundFont <input type="file" id="rs-sf2" accept=".sf2"></label>
-        <p id="rs-statut" class="note">Prototype : joue un SoundFont (.sf2) dans la page, une voie de la carte son par enceinte.</p>
-      </div>
-    </section>
+    <nav class="onglets" role="tablist" aria-label="Onglets du lecteur">
+      <button role="tab" id="onglet-installation-bouton" aria-controls="onglet-installation" aria-selected="true" data-onglet="installation">Installation</button>
+      <button role="tab" id="onglet-sequences-bouton" aria-controls="onglet-sequences" aria-selected="false" tabindex="-1" data-onglet="sequences">Séquences</button>
+    </nav>
 
-    <section class="panneau" aria-labelledby="t-lecture">
-      <h2 id="t-lecture">Lecture</h2>
-      <div class="boutons commandes" id="commandes" data-etat="arrêt">
-        <button id="demarrer" class="commande demarrer"><span class="icone" aria-hidden="true"></span><span class="libelle">Démarrer</span></button>
-        <button id="arreter" class="commande arreter" disabled><span class="icone" aria-hidden="true"></span><span class="libelle">Arrêter</span></button>
-      </div>
-      <div class="boutons essais" role="group" aria-label="Essais des enceintes">
-        <span class="etiquette essais-titre">Essais</span>
-        <button data-essai="cercle1">Cercle1</button>
-        <button data-essai="cercle2">Cercle2</button>
-        <button data-essai="tutti">Tutti</button>
-        <button data-essai="alterne">Alterne</button>
-      </div>
-      <label class="graine">Graine <input id="graine" inputmode="numeric" placeholder="aléatoire"></label>
-    </section>
+    <div class="onglet" id="onglet-installation" role="tabpanel" aria-labelledby="onglet-installation-bouton">
+      <section class="panneau" aria-labelledby="t-sortie">
+        <h2 id="t-sortie">Sortie</h2>
+        <p id="midi-statut" class="note">Recherche des sorties MIDI…</p>
+        <div class="ports">
+          <label>Port A <select id="port-a"></select></label>
+          <label>Port B <select id="port-b"></select></label>
+        </div>
+        <p class="note">Sans sortie choisie, la lecture est simulée : rien ne sonne, mais les enceintes s'allument.</p>
+        <div class="echantillonneur">
+          <label><input type="checkbox" id="rs-actif"> Échantillonneur intégré (RustySynth), à la place de Kontakt</label>
+          <label>SoundFont <input type="file" id="rs-sf2" accept=".sf2"></label>
+          <p id="rs-statut" class="note">Prototype : joue un SoundFont (.sf2) dans la page, une voie de la carte son par enceinte.</p>
+        </div>
+      </section>
 
-    <section class="panneau large" aria-labelledby="t-encours">
-      <h2 id="t-encours">En cours</h2>
-      <div class="encours">
-        <div><span class="etiquette">Partie</span><strong id="partie">—</strong></div>
-        <div><span class="etiquette">Séquence</span><strong id="sequence">—</strong></div>
-        <div><span class="etiquette">Durée en cours</span><strong id="duree">—</strong></div>
-        <div><span class="etiquette">Durée totale</span><strong id="duree-totale">—</strong></div>
-      </div>
-      <div class="progression" id="progression" role="progressbar" aria-label="Avancement de la partie" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>
-      <div id="enceintes" class="enceintes" aria-label="Enceintes qui jouent, par zone du parc"></div>
-      <div class="pied-encours">
-        <p class="note legende"><span class="pastille a"></span> port A <span class="pastille b"></span> port B</p>
-        <button id="exporter">Exporter la partie en cours (.mid)</button>
-      </div>
-    </section>
+      <section class="panneau" aria-labelledby="t-lecture">
+        <h2 id="t-lecture">Lecture</h2>
+        <div class="boutons commandes" id="commandes" data-etat="arrêt">
+          <button id="demarrer" class="commande demarrer"><span class="icone" aria-hidden="true"></span><span class="libelle">Démarrer</span></button>
+          <button id="arreter" class="commande arreter" disabled><span class="icone" aria-hidden="true"></span><span class="libelle">Arrêter</span></button>
+        </div>
+        <div class="boutons essais" role="group" aria-label="Essais des enceintes">
+          <span class="etiquette essais-titre">Essais</span>
+          <button data-essai="cercle1">Cercle1</button>
+          <button data-essai="cercle2">Cercle2</button>
+          <button data-essai="tutti">Tutti</button>
+          <button data-essai="alterne">Alterne</button>
+        </div>
+        <label class="graine">Graine <input id="graine" inputmode="numeric" placeholder="aléatoire"></label>
+      </section>
+
+      <section class="panneau large" aria-labelledby="t-encours">
+        <h2 id="t-encours">En cours</h2>
+        <div class="encours">
+          <div><span class="etiquette">Partie</span><strong id="partie">—</strong></div>
+          <div><span class="etiquette">Séquence</span><strong id="sequence">—</strong></div>
+          <div><span class="etiquette">Durée en cours</span><strong id="duree">—</strong></div>
+          <div><span class="etiquette">Durée totale</span><strong id="duree-totale">—</strong></div>
+        </div>
+        <div class="progression" id="progression" role="progressbar" aria-label="Avancement de la partie" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span></span></div>
+        <div id="enceintes" class="enceintes" aria-label="Enceintes qui jouent, par zone du parc"></div>
+        <div class="pied-encours">
+          <p class="note legende"><span class="pastille a"></span> port A <span class="pastille b"></span> port B</p>
+          <button id="exporter">Exporter la partie en cours (.mid)</button>
+        </div>
+      </section>
+
+    </div>
+
+    <div class="onglet" id="onglet-sequences" role="tabpanel" aria-labelledby="onglet-sequences-bouton" hidden>
+      <section class="panneau large" aria-labelledby="b-t-choix">
+        <h2 id="b-t-choix">Séquences</h2>
+        <div id="b-grille" class="grille" role="group" aria-label="Choix de la séquence"></div>
+        <p class="note">Flèches gauche et droite : séquence précédente ou suivante. Après le banc complet, la couleur donne le résultat : <span class="marque ok">sans anomalie</span> <span class="marque connue">anomalie connue</span> <span class="marque probleme">erreur ou anomalie inconnue</span>. Les séquences 17 et 22 ne sont plus tirées par l'installation.</p>
+      </section>
+
+      <section class="panneau" aria-labelledby="b-t-info">
+        <h2 id="b-t-info">Séquence</h2>
+        <p id="b-titre" class="info-titre">—</p>
+        <ul id="b-commentaire" class="info-commentaire"></ul>
+        <dl class="info-liste">
+          <div><dt>Fin tirée</dt><dd id="b-duree">—</dd></div>
+          <div><dt>Poids</dt><dd id="b-poids">—</dd></div>
+          <div><dt>Source</dt><dd id="b-source">—</dd></div>
+        </dl>
+      </section>
+
+      <section class="panneau" aria-labelledby="b-t-lecture">
+        <h2 id="b-t-lecture">Calcul et lecture</h2>
+        <div class="reglages">
+          <label for="b-graine">Graine</label>
+          <div class="champ-graine">
+            <button id="b-graine-moins" title="Graine précédente" aria-label="Graine précédente">−</button>
+            <input id="b-graine" inputmode="numeric" value="2013">
+            <button id="b-graine-plus" title="Graine suivante" aria-label="Graine suivante">+</button>
+            <button id="b-graine-hasard" title="Graine au hasard">Hasard</button>
+          </div>
+          <label for="b-fin">Fin (noires)</label>
+          <input id="b-fin" inputmode="decimal" placeholder="tirée">
+          <label for="b-depuis">Jouer depuis</label>
+          <input id="b-depuis" inputmode="decimal" placeholder="0 s (ou cliquer sur la partition)">
+        </div>
+        <div class="boutons commandes" id="b-commandes" data-etat="arrêt">
+          <button id="b-jouer" class="commande demarrer"><span class="icone" aria-hidden="true"></span><span class="libelle">Jouer</span></button>
+          <button id="b-arreter" class="commande arreter" disabled><span class="icone" aria-hidden="true"></span><span class="libelle">Arrêter</span></button>
+        </div>
+        <div class="boutons secondaires">
+          <button id="b-exporter">Exporter (.mid)</button>
+          <button id="b-lien">Copier le lien</button>
+        </div>
+        <p id="b-sortie" class="note"></p>
+        <p id="b-occupe" class="note occupe" hidden>L'installation joue : l'arrêter pour essayer une séquence. Le calcul et la partition restent utilisables.</p>
+        <p class="note">Même calcul que <code>npm run export:mid -- N graine [fin]</code> : début 0, fin fixe ou tirée comme dans <code>g-parties</code>. Ce n'est pas la partie que jouerait l'installation avec cette graine.</p>
+      </section>
+
+      <section class="panneau large" aria-labelledby="b-t-partition">
+        <h2 id="b-t-partition">Partition</h2>
+        <div class="chiffres">
+          <div><span class="etiquette">Durée</span><strong id="b-r-duree">—</strong></div>
+          <div><span class="etiquette">Notes</span><strong id="b-r-notes">—</strong></div>
+          <div><span class="etiquette">Polyphonie max.</span><strong id="b-r-poly">—</strong></div>
+          <div><span class="etiquette">Multi (CC9 A / B)</span><strong id="b-r-multi">—</strong></div>
+          <div><span class="etiquette">Hauteurs</span><strong id="b-r-hauteurs">—</strong></div>
+          <div><span class="etiquette">Calcul</span><strong id="b-r-calcul">—</strong></div>
+        </div>
+        <div id="b-anomalies" class="anomalies" hidden></div>
+        <div class="rouleau" id="b-rouleau">
+          <canvas id="b-notes" aria-label="Partition : une ligne par enceinte et par port, le temps de gauche à droite"></canvas>
+          <canvas id="b-curseur" aria-hidden="true"></canvas>
+        </div>
+        <div class="pied-encours">
+          <p class="note legende"><span><span class="pastille a"></span> port A</span> <span><span class="pastille b"></span> port B</span> <span><span class="pastille c"></span> port C (hors multi)</span> <span>opacité : vélocité</span></p>
+          <p id="b-survol" class="note survol" aria-live="off"></p>
+        </div>
+      </section>
+
+      <section class="panneau large" aria-labelledby="b-t-banc">
+        <h2 id="b-t-banc">Banc complet</h2>
+        <div class="banc-reglages">
+          <label>Graines <input id="b-nombre" inputmode="numeric" value="20"></label>
+          <label>à partir de <input id="b-depart" inputmode="numeric" value="1"></label>
+          <button id="b-lancer">Calculer les 36 séquences</button>
+          <button id="b-interrompre" disabled>Interrompre</button>
+          <span id="b-banc-etat" class="note banc-etat"></span>
+        </div>
+        <div class="tableau">
+          <table id="b-table">
+            <thead><tr><th>Séq.</th><th>Contenu</th><th>Multi</th><th class="nb">Durée (s)</th><th class="nb">Notes</th><th class="nb">Polyph.</th><th class="nb">Calcul max.</th><th>Résultat</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <p class="note">Chaque séquence est calculée sur chaque graine, avec la fin tirée. Une ligne ouvre la séquence, avec la graine du premier problème s'il y en a un.</p>
+      </section>
+
+    </div>
 
     <section class="panneau large" aria-labelledby="t-journal">
       <h2 id="t-journal">Journal</h2>

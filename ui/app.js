@@ -15,6 +15,10 @@
  * - `&sansmidi` ne demande pas l'accès MIDI : sur un profil Chrome neuf, la demande
  *   d'autorisation bloquerait le démarrage automatique. Sert avec l'échantillonneur intégré
  *   (`&sf2=<adresse>`), par exemple pour `make web-auto`.
+ * - Deux onglets : Installation (ci-dessus) et Séquences, le banc d'essai de chaque séquence
+ *   (`ui/banc.js`), qui joue par le même lecteur et les mêmes sorties, comme un essai. L'adresse
+ *   `ui/#sequences` ouvre le second, avec ses réglages : `#sequences&seq=3&graine=7&fin=300&depuis=60`.
+ *   `?demarrer` ouvre toujours l'onglet Installation.
  */
 
 import { seed, getRandomState, sharedGenerators, Score } from '../core/index.js';
@@ -27,6 +31,7 @@ import { startTicker } from '../output/ticker.js';
 import { toSMF } from '../output/smf.js';
 import { RustySynthSink } from '../output/rustysynth.js';
 import { ZONE1, ZONE2, ZONE3 } from '../piece/gerland/config.js';
+import { initBanc } from './banc.js';
 
 /**
  * Élément de la page par identifiant.
@@ -318,6 +323,10 @@ const player = new Player({
 
 /** Essai lancé en dernier : son bouton reste marqué tant que l'essai joue. */
 let currentEssai = '';
+/** Texte de l'état « unique » : un essai, ou une séquence jouée par l'onglet Séquences. */
+let texteUnique = 'Essai en cours';
+/** @type {ReturnType<typeof initBanc> | null} Onglet Séquences. */
+let banc = null;
 
 /**
  * Montre l'état du lecteur : ligne d'état, et boutons de lecture utilisables ou non.
@@ -333,7 +342,7 @@ let currentEssai = '';
  */
 function showState(state) {
   $('etat').dataset.etat = state;
-  $('etat-texte').textContent = { arrêt: 'À l’arrêt', boucle: 'Installation en cours', unique: 'Essai en cours' }[state];
+  $('etat-texte').textContent = { arrêt: 'À l’arrêt', boucle: 'Installation en cours', unique: texteUnique }[state];
   $('commandes').dataset.etat = state;
   const start = /** @type {HTMLButtonElement} */ ($('demarrer'));
   const stop = /** @type {HTMLButtonElement} */ ($('arreter'));
@@ -348,6 +357,7 @@ function showState(state) {
     b.setAttribute('aria-pressed', String(state === 'unique' && /** @type {HTMLElement} */ (b).dataset.essai === currentEssai));
     /** @type {HTMLButtonElement} */ (b).disabled = state === 'boucle';
   }
+  banc?.etat(state);
 }
 /** Heure du dernier battement de l'ordonnanceur : un battement qui s'arrête trahit un Worker mort. */
 let lastBeat = performance.now();
@@ -454,11 +464,99 @@ for (const b of document.querySelectorAll('[data-essai]')) {
     const score = new Score();
     sharedGenerators.reset();
     ESSAIS[name](score);
+    texteUnique = 'Essai en cours';
     player.playOnce(score);
     currentEssai = name; // après playOnce, dont l'arrêt préalable efface l'essai précédent
     showState(player.state);
   });
 }
+
+// ________________________________________________________ onglets
+
+/**
+ * Description de la sortie choisie, pour l'onglet Séquences.
+ * @returns {string}
+ */
+function sortieChoisie() {
+  const noms = /** @type {Array<[string, string]>} */ ([['A', 'port-a'], ['B', 'port-b']])
+    .map(([p, id]) => { const sel = /** @type {HTMLSelectElement} */ ($(id)); return sel.value ? `${p} : ${sel.selectedOptions[0]?.text}` : ''; })
+    .filter(Boolean);
+  const parts = [];
+  if (midi && noms.length) parts.push(`MIDI (${noms.join(', ')})`);
+  if (rs) parts.push('échantillonneur intégré');
+  return parts.join(' et ') || 'simulée (aucun son)';
+}
+
+/**
+ * Réglages de l'onglet Séquences donnés par l'adresse (`#sequences&seq=3&graine=7`).
+ * @returns {URLSearchParams}
+ */
+const reglagesAdresse = () => new URLSearchParams(location.hash.slice(1));
+
+banc = initBanc({
+  player,
+  sim,
+  journal,
+  jouer(score, libelle) {
+    texteUnique = libelle;
+    player.playOnce(score);
+    currentEssai = ''; // après playOnce : un essai qui jouait n'est plus marqué
+    showState(player.state);
+  },
+  sortie: sortieChoisie,
+  depart: reglagesAdresse(),
+  adresse(p) {
+    if (ongletOuvert() !== 'sequences') return;
+    const reste = p.toString().replace(/=(&|$)/g, '$1');
+    history.replaceState(null, '', `${location.pathname}${location.search}#sequences${reste ? `&${reste}` : ''}`);
+  },
+});
+
+/**
+ * Onglet ouvert : 'installation' ou 'sequences'.
+ * @returns {string}
+ */
+function ongletOuvert() {
+  return document.querySelector('[role="tab"][aria-selected="true"]')?.getAttribute('data-onglet') ?? 'installation';
+}
+
+/**
+ * Ouvre un onglet et l'inscrit dans l'adresse (`#sequences`, ou rien pour Installation).
+ * @param {string} nom 'installation' ou 'sequences'.
+ * @param {boolean} [focus=false] Donne le focus au bouton de l'onglet.
+ * @returns {void}
+ */
+function ouvrirOnglet(nom, focus = false) {
+  for (const b of document.querySelectorAll('[role="tab"]')) {
+    const actif = b.getAttribute('data-onglet') === nom;
+    b.setAttribute('aria-selected', String(actif));
+    b.setAttribute('tabindex', actif ? '0' : '-1');
+    $(/** @type {string} */ (b.getAttribute('aria-controls'))).hidden = !actif;
+    if (actif && focus) /** @type {HTMLElement} */ (b).focus();
+  }
+  if (nom === 'sequences') banc?.montrer();
+  else history.replaceState(null, '', `${location.pathname}${location.search}`);
+}
+
+const onglets = /** @type {Array<HTMLElement>} */ ([...document.querySelectorAll('[role="tab"]')]);
+for (const b of onglets) {
+  b.addEventListener('click', () => ouvrirOnglet(b.dataset.onglet ?? 'installation'));
+  // flèches gauche et droite entre les onglets (motif ARIA des onglets)
+  b.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault();
+    e.stopPropagation();
+    const k = (onglets.indexOf(b) + (e.key === 'ArrowRight' ? 1 : onglets.length - 1)) % onglets.length;
+    ouvrirOnglet(onglets[k].dataset.onglet ?? 'installation', true);
+  });
+}
+// adresse changée sans rechargement (lien collé dans le même onglet) : onglet et réglages
+window.addEventListener('hashchange', () => {
+  const p = reglagesAdresse();
+  if (p.has('seq')) banc?.appliquer(p);
+  ouvrirOnglet(p.has('sequences') ? 'sequences' : 'installation');
+});
+if (reglagesAdresse().has('sequences') && !new URLSearchParams(location.search).has('demarrer')) ouvrirOnglet('sequences');
 
 $('exporter').addEventListener('click', () => {
   const p = player.current();

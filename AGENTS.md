@@ -14,6 +14,7 @@ L'analyse et le plan complets sont hors du dépôt : `../Animots-Gerland-JS-anal
 |---|---|
 | `npm test` | toute la suite (Node 20 ou plus). Elle doit passer avant chaque commit. |
 | `make help` | liste des raccourcis : `web`, `web-auto`, `echantillonneur`, `muet`, `rustysynth` |
+| `make web`, puis `/ui/?sansmidi#sequences` | onglet Séquences : chaque séquence seule (partition, lecture simulée, banc des 36 séquences) |
 | `npm run transpile` | régénère les séquences depuis `source/` ; `--check` vérifie seulement |
 | `npm run check:lisp` | compare au Lisp d'origine exécuté dans SBCL (sauté sans SBCL) |
 | `node scripts/headless.js --simule --graine 2013 --duree 60` | joue l'installation sans MIDI ni son |
@@ -33,7 +34,7 @@ L'analyse et le plan complets sont hors du dépôt : `../Animots-Gerland-JS-anal
 7. **Ne rien publier sans accord.** Pas de `git push`, pas d'étiquette poussée, pas de publication sans que l'utilisateur l'ait demandé explicitement. Une version figée (`vX.Y`) suit la procédure du README : les adresses par défaut du superviseur et de `deploy/` pointent vers elle, et le README la liste.
 8. **Pas de son sans accord.** Ne pas faire sortir de son des haut-parleurs de la machine. Pour essayer : `--simule`, `--muet`, `make muet`, ou une sortie muette (`sinkId: { type: 'none' }`).
 9. **SoundFont et échantillons hors du dépôt.** `gerland.sf2` (100 Mo) et les échantillons du multi Kontakt n'entrent pas dans le dépôt, qui est public : leurs droits de diffusion ne sont pas établis. On les désigne par un chemin (`SF2=…`, `?sf2=…`), et `out/` (ignoré par git) sert aux liens temporaires.
-10. **La page fonctionne hors ligne.** Rien n'est chargé depuis le réseau (ni police, ni bibliothèque). Un fichier ajouté sous `ui/`, `core/`, `output/` ou `piece/` est mis en cache par le service worker. Les fichiers propres à Node vont dans `NOT_CACHED` (`scripts/build-pages.js`). Les identifiants de `ui/index.html` sont utilisés par `ui/app.js` et par le superviseur (`window.animotsDiagnostic`).
+10. **La page fonctionne hors ligne.** Rien n'est chargé depuis le réseau (ni police, ni bibliothèque). Un fichier ajouté sous `ui/`, `core/`, `output/` ou `piece/` est mis en cache par le service worker. Les fichiers propres à Node vont dans `NOT_CACHED` (`scripts/build-pages.js`). Les identifiants de `ui/index.html` sont utilisés par `ui/app.js` et par le superviseur (`window.animotsDiagnostic`). Ceux de l'onglet Séquences le sont par `ui/banc.js` (préfixe `b-`) ; `tests/banc.test.js` vérifie qu'ils existent tous et qu'aucun n'est en double.
 11. **Git.** On ne valide que ses propres fichiers, nommés un par un, quand d'autres sessions peuvent travailler dans le même dossier. Les messages de commit expliquent le pourquoi, en français.
 12. **Historique linéaire sur `main`.** `main` n'a aucun commit de fusion (voir la section suivante).
 13. **Durée.** L'installation doit tourner des jours. Toute modification du lecteur, des séquences, de la sortie RustySynth ou de l'exécuteur se vérifie aussi par `make endurance`, et par `make endurance-audio` pour l'échantillonneur. Un nouveau mode de panne s'accompagne d'une détection (journal « ATTENTION », code de sortie 1 pour une relance par launchd) et d'un signal dans `scripts/rapport.js` (README, « Robustesse »).

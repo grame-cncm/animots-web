@@ -96,6 +96,19 @@ export class SharedGenerators {
    * @returns {void}
    */
   reset() { this.#slots.clear(); }
+
+  /**
+   * Exécute une fonction avec un registre vide, puis rétablit le registre d'avant, intact. Sert
+   * au banc d'essai des séquences, qui calcule une séquence pendant que l'installation tourne.
+   * @template T
+   * @param {() => T} fn
+   * @returns {T} Ce que rend `fn`.
+   */
+  isolated(fn) {
+    const saved = this.#slots;
+    this.#slots = new Map();
+    try { return fn(); } finally { this.#slots = saved; }
+  }
 }
 
 /** Registre global, équivalent des listes de propriétés des symboles Lisp. */

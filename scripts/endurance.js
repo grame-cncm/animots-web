@@ -28,9 +28,10 @@ import { realpathSync } from 'node:fs';
 import { seed, sharedGenerators } from '../core/index.js';
 import { gParties, calculPartie } from '../piece/gerland/parties.js';
 import { Player } from '../output/player.js';
+import { AVERTISSEMENTS_CONNUS } from '../piece/gerland/banc.js';
 
 /** Avertissements connus et acceptés : l'anomalie de la séquence 21 (README, « Anomalies »). */
-export const AVERTISSEMENTS_CONNUS = [/^note hors limites : /];
+export { AVERTISSEMENTS_CONNUS };
 
 /**
  * Pas de l'horloge factice entre deux battements (ms). Le lecteur réel bat toutes les 25 ms ;

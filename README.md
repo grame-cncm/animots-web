@@ -25,7 +25,7 @@ Portage en JavaScript d'**Animots**, l'installation sonore du Parc de Gerland (2
 | 6 | Exploitation continue : exécuteur Node headless, launchd, chien de garde | **exécuteur fait** ; essais accélérés faits (450 h de parties, 12 h de son, voir « Robustesse ») ; essai réel de 72 h et essai avec Kontakt à faire |
 | — | Échantillonneur intégré (RustySynth), à la place de Kontakt | **prototype** : page et exécuteur, SoundFont du multi ; 299 échantillons du multi introuvables, pas encore essayé sur une carte 16 voies |
 
-La suite compte 248 tests (`npm test`).
+La suite compte 271 tests (`npm test`).
 
 ## Lancer les tests
 
@@ -115,7 +115,7 @@ Les versions plus récentes (2015, 2017), d'où le portage était parti, n'en di
    ```
 
    puis ouvrir `http://localhost:8080/ui/`. Dans les deux cas, accepter l'accès MIDI, puis choisir `Animots A` pour le port A et `Animots B` pour le port B. Le choix est mémorisé.
-4. **Démarrer** lance la boucle des parties, avec une graine aléatoire ou celle saisie. **Cercle1**, **Cercle2**, **Tutti** et **Alterne** jouent les essais de réglage. **Arrêter** coupe tout.
+4. Dans l'onglet **Installation**, **Démarrer** lance la boucle des parties, avec une graine aléatoire ou celle saisie. **Cercle1**, **Cercle2**, **Tutti** et **Alterne** jouent les essais de réglage. **Arrêter** coupe tout.
 
 Sans sortie choisie, la lecture est simulée : rien ne sonne, mais l'écran montre quand même les 16 enceintes. Chacune reste colorée tant qu'une note y est tenue (vert : port A, orange : port B), et clignote à chaque attaque de note. Le clignotement apparaît même quand la note précédente n'est pas finie, comme dans Tutti où les notes s'enchaînent sans silence. Si le système demande de réduire les animations, seul l'anneau coloré apparaît, sans agrandissement. Le journal note chaque partie avec l'état de l'aléa au moment de son calcul. **Exporter la partie en cours** télécharge le `.mid` de ce qui joue.
 
@@ -284,7 +284,7 @@ Chrome tourne avec un profil dédié (`~/Library/Application Support/Animots/Chr
 
 **Fiabilité.** Deux risques de cette variante sont maintenant couverts :
 
-- **Réseau : cache hors ligne.** Chaque version publiée a un service worker (`sw.js`, produit par `scripts/build-pages.js`). Dès la première visite, il met en cache les 63 fichiers dont la page a besoin, puis les sert depuis le cache. Ensuite, la page démarre même sans réseau, démarrage automatique compris. Une nouvelle publication remplace le cache d'un bloc ; une page déjà ouverte garde sa version jusqu'au prochain chargement. Vérifié dans Chrome, réseau coupé : rechargement complet et démarrage automatique depuis le cache. Le navigateur intégré à l'application Claude n'accepte pas les service workers.
+- **Réseau : cache hors ligne.** Chaque version publiée a un service worker (`sw.js`, produit par `scripts/build-pages.js`). Dès la première visite, il met en cache les fichiers dont la page a besoin (61 pour v1.4), puis les sert depuis le cache. Ensuite, la page démarre même sans réseau, démarrage automatique compris. Une nouvelle publication remplace le cache d'un bloc ; une page déjà ouverte garde sa version jusqu'au prochain chargement. Vérifié dans Chrome, réseau coupé : rechargement complet et démarrage automatique depuis le cache. Le navigateur intégré à l'application Claude n'accepte pas les service workers.
 - **Version : adresse figée.** Chaque étiquette git `vX.Y` est publiée dans son dossier (`/v1.4/`), qui ne change plus. La racine suit `main`. Le workflow `.github/workflows/pages.yml` reconstruit le site à chaque push et à chaque nouvelle étiquette, **seulement si les tests passent**. Pour qu'une étiquette puisse publier, l'environnement `github-pages` du dépôt autorise les étiquettes `v*` en plus de `main` (Settings › Environments ; réglé le 25 novembre 2026). Pour valider une nouvelle version : `git tag -a v1.5 -m "…" && git push origin v1.5`, puis donner la nouvelle adresse au kiosque (`deploy/install-web.sh "https://grame-cncm.github.io/animots-web/v1.5/ui/?demarrer"`) ou au superviseur (`--url`).
 
 Trois risques restent, et pour une installation permanente l'exécuteur Node reste plus sûr :
@@ -424,6 +424,23 @@ Chacune doit se voir dans le journal, puis se réparer seule :
 - **Notifications** : désactivées (mode Ne pas déranger permanent), pour qu'aucune fenêtre ne passe devant le kiosque.
 - **Cache du SoundFont dans la page** : le navigateur peut refuser de le garder de façon persistante (`navigator.storage.persist`), et le journal le signale. L'adresse `?sf2=…` le recharge alors au démarrage.
 
+## Banc d'essai des séquences : l'onglet Séquences
+
+La page du lecteur a deux onglets : **Installation**, ouvert par défaut, et **Séquences**, qui sert à essayer chaque séquence seule, sans attendre que l'installation la tire au sort. L'adresse `ui/#sequences` ouvre directement le second.
+
+- **Choix.** Une grille des 36 séquences ; quand l'onglet est ouvert, les flèches gauche et droite passent à la voisine. L'onglet donne le commentaire d'origine de la séquence, les bornes de sa fin dans `g-parties`, son poids sur les 56 parties d'un cycle (0 pour les séquences 17 et 22, retirées) et ses lignes dans le source.
+- **Calcul.** Graine (2013 par défaut, boutons −, + et Hasard) et fin en noires (tirée si le champ est vide). Le calcul est celui de `npm run export:mid` (`piece/gerland/banc.js`) : ce n'est donc pas la partie que l'installation jouerait avec la même graine, où le tirage de la séquence passe avant. Il ne touche ni à l'aléa ni aux flux partagés de l'installation, et peut donc se faire pendant qu'elle joue. L'onglet affiche la durée, le nombre de notes, la polyphonie maximale, le multi (valeurs de CC9 envoyées sur A et B, avec un signal si le commentaire d'origine annonce un autre multi), les hauteurs extrêmes et le temps de calcul. Une erreur de calcul, une anomalie (connue ou non) ou une partition vide sont signalées.
+- **Partition.** Une ligne par enceinte et par port (A1 à A16, B1 à B16, et C1 à C16 pour l'anomalie de la séquence 21), le temps de gauche à droite, l'opacité suivant la vélocité. Un clic choisit le point d'où jouer.
+- **Lecture.** Par le lecteur de la page et vers les sorties de l'onglet Installation, comme un essai : Jouer n'est possible que si rien ne joue, et pendant la lecture Démarrer est grisé. L'état affiche « Séquence N en cours », et les enceintes de l'onglet Installation s'allument. Jouer depuis un point donné envoie d'abord les CC9 du multi, puis les notes attaquées après ce point. Le curseur avance sur la partition et les canaux qui sonnent s'allument.
+- **Banc complet.** Les 36 séquences sur N graines (20 par défaut, en un peu plus d'une seconde) : durées, notes, polyphonie, multi, temps de calcul maximal, erreurs, anomalies et parties vides. Une ligne du tableau ouvre la séquence, avec la graine du premier problème.
+- **Adresse.** `ui/#sequences&seq=N&graine=G&fin=F&depuis=S` rouvre l'onglet sur le même calcul (bouton « Copier le lien »). `?demarrer` ouvre toujours l'onglet Installation.
+- **Export.** Le bouton Exporter télécharge le `.mid` de la partition calculée, identique à celui de `npm run export:mid`.
+- **Journal.** Le journal, sous les onglets, est commun aux deux.
+
+Rien n'est calculé avant la première ouverture de l'onglet : une machine d'installation qui reste sur l'onglet Installation ne fait aucun calcul de plus.
+
+Vérifié dans le navigateur intégré à l'application Claude, en lecture simulée : passage d'un onglet à l'autre et ouverture par l'adresse, partition de la séquence 21 sur trois ports, lecture depuis un point choisi, boutons des deux onglets pendant une séquence et pendant l'installation, calcul pendant l'installation sans l'interrompre, banc complet de 36 × 20 calculs sans erreur, écran de 375 px. Pas encore essayé vers Kontakt ni par l'échantillonneur.
+
 ## Exporter une séquence en fichier MIDI
 
 ```bash
@@ -468,7 +485,8 @@ piece/gerland/
   tools.js                outils définis dans Gerland2013-4.lsp (xconcat, sel-al corrigé, traj, groupe, place-prog...)
   config.js               multis, zones, trajectoires, liste pondérée et durées des parties
   parties.js              g-parties : silence de 25 s et séquence tirée au sort, en alternance ; calcul-partie
-  sequences/              GÉNÉRÉ : s01.js à s36.js, essais.js, index.js (tables SEQUENCES et ESSAIS)
+  banc.js                 banc d'essai : une séquence seule (comme export:mid), résumé de la partition, extrait
+  sequences/              GÉNÉRÉ : s01.js à s36.js, essais.js, index.js (tables SEQUENCES, ESSAIS et INFOS)
 source/
   Gerland2013-4.lsp       source Lisp d'origine (ISO-8859-1, fins de ligne CR), non modifié
   clce/                   sources CLCE de 2013 utilisées par Gerland, non modifiées
@@ -490,7 +508,8 @@ output/
   ticker.js, ticker-worker.js  battement de l'ordonnanceur (Worker, ou setInterval en repli)
   smf.js                  export en fichier MIDI standard, et relecture pour vérification
 ui/
-  index.html, app.js, style.css  page du lecteur (remplace la fenêtre CAPI « Animots »)
+  index.html, app.js, style.css  page du lecteur (remplace la fenêtre CAPI « Animots ») : onglets Installation et Séquences
+  banc.js, banc.css       onglet Séquences : banc d'essai de chaque séquence
 scripts/
   export-mid.js           calcule une séquence ou un essai et l'exporte en .mid
   transpile.js            régénère les séquences depuis source/ (--check : vérifie seulement)
