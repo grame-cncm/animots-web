@@ -10,6 +10,8 @@
  * ce dernier avec des parties de Gerland jouées par `player1`), et que la partition `*out*` calculée sur
  * l'émulation est celle du banc de la phase 4, sur une graine (`validation/compare-emulation.js` ;
  * la comparaison complète, sur 20 graines, se lance à la main).
+ * Sur macOS, avec `@julusian/midi`, le pilote CoreMIDI est essayé pour de vrai : des messages muets
+ * envoyés sur deux sources virtuelles sont reçus par un moniteur (`validation/coremidi-essai.js`).
  * Sans SBCL, ces tests sont signalés comme sautés.
  * LispWorks, lui, ne se pilote pas en ligne de commande : on y charge le même fichier à la main.
  */
@@ -22,6 +24,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { cases } from '../validation/compare.js';
 import { compareEmulation } from '../validation/compare-emulation.js';
+import { loadMidi, runCoremidiTrial, summarize } from '../validation/coremidi-essai.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const HAS_SBCL = !spawnSync('sbcl', ['--version'], { encoding: 'utf8' }).error;
@@ -41,7 +44,7 @@ test('SBCL charge CLCE, Prorythme et Gerland sur l’émulation', { skip: HAS_SB
   const sortie = `${r.stdout}${r.stderr}`;
   assert.equal(r.status, 0, sortie);
   const verifications = sortie.split('\n').filter((l) => /^ {2}(ok|ÉCHEC)/.test(l));
-  assert.equal(verifications.length, 8, sortie);
+  assert.equal(verifications.length, 9, sortie);
   assert.ok(verifications.every((l) => l.startsWith('  ok')), sortie);
 });
 
@@ -80,4 +83,21 @@ test('*out* calculé sur l’émulation : identique au banc de la phase 4 (36 s�
   // seule la séquence 12 a des notes de plus de 65 535 ticks, que le champ de 16 bits tronque
   const tronquees = results.filter((r) => r.truncated.length).map((r) => r.spec);
   assert.deepEqual(tronquees, ['seq:12:1:277']);
+});
+
+const HAS_COREMIDI = HAS_SBCL && process.platform === 'darwin' && (await loadMidi()) !== null;
+
+test('pilote CoreMIDI : messages muets reçus sur les sources virtuelles, à leur date', { skip: HAS_COREMIDI ? false : 'macOS, SBCL et @julusian/midi requis' }, async () => {
+  const trial = await runCoremidiTrial({ count: 20, step: 20 });
+  const s = summarize(trial);
+  assert.deepEqual([trial.errors, s.matched, s.wrongBytes, s.missing, s.extra], [0, 20, 0, 0, 0]);
+  // à leur date : seuil large, les tests tournent en parallèle
+  assert.ok(s.median < 25, `retard médian ${s.median} ms`);
+});
+
+test('pilote CoreMIDI : un horodatage futur est respecté (avance de 40 ms)', { skip: HAS_COREMIDI ? false : 'macOS, SBCL et @julusian/midi requis' }, async () => {
+  const s = summarize(await runCoremidiTrial({ count: 10, step: 20, advance: 40 }));
+  assert.equal(s.matched, 10);
+  // une charge ne peut que retarder : la borne basse suffit à montrer que l'avance est appliquée
+  assert.ok(s.min >= 35, `retard minimal ${s.min} ms`);
 });

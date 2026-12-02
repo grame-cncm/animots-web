@@ -38,6 +38,7 @@
     (:ancien "clce/2-Case-of.lisp")
     (:ancien "clce/3-Tuples.lisp")
     (:emul "emul/midishare.lisp")              ; à la place de 0-MidiShare-CFFI.lisp
+    (:emul "emul/coremidi.lisp")               ; pilote de sortie (à la place du pilote MidiShare)
     (:ancien "clce/2-MidiShare-Extension.lisp")
     (:ancien "clce/3-MidiShare-Predicat.lisp")
     (:emul "emul/midifile.lisp")               ; à la place de 0-MidiFile-Interface.lisp

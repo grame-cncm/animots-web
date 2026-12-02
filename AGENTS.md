@@ -19,6 +19,7 @@ L'analyse et le plan complets sont hors du dépôt : `../Animots-Gerland-JS-anal
 | `npm run check:lisp` | compare au Lisp d'origine exécuté dans SBCL (sauté sans SBCL) |
 | `sbcl --script lisp/sbcl-charge.lisp` | charge le code Lisp de 2013 sur l'émulation de MidiShare (`lisp/`) et vérifie le résultat ; dans LispWorks, charger `lisp/charge-animots.lisp` depuis l'IDE |
 | `sbcl --script lisp/sbcl-midishare.lisp` | tests unitaires de l'émulation de MidiShare (`lisp/emul/midishare.lisp`) |
+| `node validation/coremidi-essai.js [--cibles "IAC Bus 1,IAC Bus 2"] [--avance 30] [--charge]` | essai réel du pilote CoreMIDI (`lisp/emul/coremidi.lisp`) sous SBCL : messages muets reçus par un moniteur, retards mesurés |
 | `sbcl --script lisp/sbcl-player.lisp` | tests de l'émulation de la bibliothèque Player (`lisp/emul/player.lisp`), puis 16 parties de Gerland jouées par `player1`, en horloge simulée |
 | `sbcl --script lisp/sbcl-score.lisp` | tests unitaires de l'émulation de CLCE.framework (`lisp/emul/score.lisp`), repris de l'essai du C reconstitué |
 | `node validation/compare-emulation.js --seeds 20` | compare `*out*` calculé sur l'émulation (`lisp/`) au banc de la phase 4 (860 cas, 10 s) |
@@ -75,4 +76,7 @@ Le 27 novembre 2026, la branche `rustysynth` avait d'abord été fusionnée dans
 - **SBCL, `condition-wait` avec délai** : quand le délai expire, la fonction rend NIL **sans reprendre le verrou**. `wait-signal` (`lisp/emul/midishare.lisp`) le reprend alors.
 - **Durée d'une note MidiShare.** C'est un `unsigned short` dans le C (`MidiGetField`, pilote, Player), mais l'accesseur Lisp `dur` la lit signée, comme le `:short` de l'interface CFFI. Dans l'émulation, `midishare::c-duration` donne la lecture du C. La séquence 12 écrit des notes de plus de 65 535 ticks, réduites modulo 65 536 (README, « Écarts connus avec le Lisp »).
 - **Variables spéciales et processus.** Un `let` sur une variable spéciale ne vaut que dans le processus qui le fait. Le pilote de l'émulation (`midishare::*output*`) est appelé par le processus de l'horloge : il faut le poser par `setf`.
+- **Horloge de `process.hrtime`.** Sur macOS, c'est `CLOCK_MONOTONIC_RAW` (`mach_continuous_time`), qui compte les mises en veille. `mach_absolute_time` ne les compte pas, et `CLOCK_MONOTONIC` en diffère de quelques secondes. Pour comparer une date d'un autre processus à `process.hrtime`, il faut donc `CLOCK_MONOTONIC_RAW` (`lisp/sbcl-coremidi.lisp`).
+- **Bus IAC.** Le gestionnaire IAC change un key-on de vélocité nulle en key-off de vélocité 64. Une comparaison d'octets reçus par un bus IAC doit l'accepter (`validation/coremidi-essai.js`).
+- **Essais CoreMIDI sans son.** Un instrument qui écoute toutes les entrées jouerait ce qu'on envoie. Les essais n'envoient que des messages muets (key-off, key-on de vélocité nulle), sur des sources nommées « Animots essai A » et « B ».
 - **Tests en temps réel.** Une minuterie peut être en retard de plusieurs dizaines de millisecondes quand les tests tournent en parallèle. On compare donc à une minuterie témoin plutôt qu'à un seuil fixe.

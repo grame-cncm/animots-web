@@ -31,6 +31,8 @@
            (every (lambda (n) (fboundp (funcall sym n))) '("PRORYTHME" "EVENEMENT")))
      (cons "Gerland est chargé (start-sequence, g-parties, sequence-36)"
            (every (lambda (n) (fboundp (funcall sym n))) '("START-SEQUENCE" "G-PARTIES" "SEQUENCE-36")))
+     (cons "le pilote CoreMIDI est chargé (coremidi-open, coremidi-output)"
+           (every (lambda (n) (fboundp (find-symbol n :midishare))) '("COREMIDI-OPEN" "COREMIDI-OUTPUT")))
      (cons "le lecteur de 2013 est chargé (player1, open-msh-player)"
            (every (lambda (n) (fboundp (funcall sym n))) '("PLAYER1" "OPEN-MSH-PLAYER")))
      (cons "une note envoyée par « clce » sort en key-on, puis en key-on de vélocité nulle"
