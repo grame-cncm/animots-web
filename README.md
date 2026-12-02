@@ -278,7 +278,7 @@ Le code de sortie vaut 1 si le journal contient une ligne « ATTENTION » ou si 
 
 Une fois compilé, Gerland enchaîne ses parties. Les deux premières minutes : aucune erreur, tas stable (environ 50 Mo, dont 3 Mo en génération 2). L'horloge de l'émulation prend en revanche du retard : 212 tics sur 720 à plus de 2 ms de leur date, 5 ms au plus, quand SBCL n'en a aucun. La cause (attente avec délai ou résolution de l'horloge de LispWorks) reste à mesurer. Une avance de l'horodatage CoreMIDI de 10 ms ou plus l'absorberait (« Le pilote CoreMIDI »).
 
-**Répétition sous SBCL** (2 décembre 2026, graine 2013, 38 premières minutes) : 17 parties, aucune erreur ni ligne « ATTENTION », aucun tic à plus de 2 ms de sa date. Le tas oscille entre 52 et 102 Mo au gré du ramasse-miettes ; son minimum passe de 52,5 Mo sur le premier tiers à 59,2 Mo sur le dernier, à suivre sur une session plus longue.
+**Répétition sous SBCL** (2 décembre 2026, graine 2013, une heure) : 24 parties, 37 269 messages, aucune erreur ni ligne « ATTENTION », aucune note tenue à l'arrêt. Le tas oscille entre 52 et 102 Mo au gré du ramasse-miettes, et son minimum ne bouge pas : 52,5 Mo sur le premier tiers, 52,6 Mo sur le dernier. L'horloge a traité 10 tics sur 29 752 à plus de 2 ms de leur date (9 ms au plus), tous pendant quatre courtes fenêtres où d'autres essais SBCL tournaient sur la même machine.
 
 ### Fichiers
 
