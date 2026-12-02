@@ -17,7 +17,8 @@
 (defpackage :capi
   (:use :cl)
   (:export #:define-interface #:push-button #:text-input-pane #:row-layout #:column-layout
-           #:apply-in-pane-process #:text-input-pane-text #:display))
+           #:apply-in-pane-process #:execute-with-interface-if-alive #:text-input-pane-text
+           #:display))
 
 (in-package :mp)
 
@@ -58,13 +59,31 @@
 
 (in-package :capi)
 
-(defmacro define-interface (name &rest r)
-  "Les fenêtres CAPI n'existent pas sous SBCL : l'interface devient une classe vide, pour que
-make-instance réussisse (open-msh-player crée la fenêtre du lecteur)."
-  (declare (ignore r))
-  `(defclass ,name () ()))
+(defmacro define-interface (name superclasses slots &rest options)
+  "Les fenêtres CAPI n'existent pas sous SBCL : l'interface devient une classe sans
+emplacement, pour que make-instance réussisse (open-msh-player et open-play-session créent leur
+fenêtre). Chaque accesseur de panneau (:accessor dans :panes) rend NIL : écrire dans un panneau
+(text-input-pane-text) est alors sans effet, comme l'affichage."
+  (declare (ignore superclasses slots))
+  (let ((accesseurs (loop for (cle . corps) in options
+                          when (eq cle :panes)
+                            append (loop for panneau in corps
+                                         for a = (getf (cddr panneau) :accessor)
+                                         when a collect a))))
+    `(progn
+       (defclass ,name () ())
+       ,@(loop for a in accesseurs
+               collect `(defmethod ,a ((interface ,name)) nil))
+       ',name)))
 
 (defun apply-in-pane-process (&rest r) (declare (ignore r)) nil)
+
+(defun execute-with-interface-if-alive (interface function &rest arguments)
+  "Sans fenêtres, il n'y a pas de processus d'interface : FUNCTION est appliquée tout de suite,
+dans le processus courant. Rend vrai, comme pour une interface vivante."
+  (declare (ignore interface))
+  (apply function arguments)
+  t)
 (defun display (&rest r) (declare (ignore r)) nil)
 (defun text-input-pane-text (&rest r) (declare (ignore r)) nil)
 (defun (setf text-input-pane-text) (valeur &rest r) (declare (ignore r)) valeur)

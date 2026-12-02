@@ -12,6 +12,8 @@
  * la comparaison complète, sur 20 graines, se lance à la main).
  * Sur macOS, avec `@julusian/midi`, le pilote CoreMIDI est essayé pour de vrai : des messages muets
  * envoyés sur deux sources virtuelles sont reçus par un moniteur (`validation/coremidi-essai.js`).
+ * Une courte session de Gerland est jouée en temps réel, sortie muette (`lisp/sbcl-session.lisp`) :
+ * parties enchaînées par les minuteries, journal d'essai sans ligne « ATTENTION ».
  * Sans SBCL, ces tests sont signalés comme sautés.
  * LispWorks, lui, ne se pilote pas en ligne de commande : on y charge le même fichier à la main.
  */
@@ -19,7 +21,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { cases } from '../validation/compare.js';
@@ -83,6 +86,25 @@ test('*out* calculé sur l’émulation : identique au banc de la phase 4 (36 s�
   // seule la séquence 12 a des notes de plus de 65 535 ticks, que le champ de 16 bits tronque
   const tronquees = results.filter((r) => r.truncated.length).map((r) => r.spec);
   assert.deepEqual(tronquees, ['seq:12:1:277']);
+});
+
+test('session de Gerland en temps réel, sortie muette : parties jouées, journal sans « ATTENTION »', { skip: HAS_SBCL ? false : 'sbcl absent' }, () => {
+  const dossier = mkdtempSync(join(tmpdir(), 'animots-session-'));
+  try {
+    const r = spawnSync('sbcl', ['--script', join(ROOT, 'lisp', 'sbcl-session.lisp'), '--minutes', '0.15', '--periode', '3',
+      '--graine', '7', '--dossier', dossier, '--journal', join(dossier, 'essai.log')], { encoding: 'utf8', timeout: 120000 });
+    const sortie = `${r.stdout}${r.stderr}`;
+    assert.equal(r.status, 0, sortie.slice(-2000));
+    const journal = readFileSync(join(dossier, 'essai.log'), 'utf8');
+    const bilan = journal.split('\n').find((l) => l.includes('bilan :'));
+    assert.ok(bilan, journal);
+    assert.match(bilan, /erreurs 0 ; .* notes tenues 0$/);
+    assert.ok(!journal.includes('ATTENTION'), journal);
+    // le journal de Gerland (une entrée par partie) est écrit dans le dossier donné
+    assert.match(readFileSync(join(dossier, 'animots-session'), 'latin1'), /NUM :\s+0,/);
+  } finally {
+    rmSync(dossier, { recursive: true, force: true });
+  }
 });
 
 const HAS_COREMIDI = HAS_SBCL && process.platform === 'darwin' && (await loadMidi()) !== null;

@@ -29,24 +29,30 @@
 ;;; ------------------------------------------------------------------ foreign interface
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
+  ;; One table per Lisp, behind a reader conditional: the reader of LispWorks must never meet a
+  ;; symbol of SB-ALIEN, a package it does not have.
   (defparameter *c-types*
-    ;; type    LispWorks FLI                SBCL sb-alien
-    '((:void   :void      sb-alien:void)
-      (:ptr    :pointer   sb-sys:system-area-pointer)
-      (:u8     :uint8     (sb-alien:unsigned 8))
-      (:s32    :int32     (sb-alien:signed 32))
-      (:u32    :uint32    (sb-alien:unsigned 32))
-      (:long   :int64     (sb-alien:signed 64))      ; long, CFIndex (64-bit macOS)
-      (:ulong  :uint64    (sb-alien:unsigned 64))    ; unsigned long, ItemCount, ByteCount
-      (:u64    :uint64    (sb-alien:unsigned 64)))   ; MIDITimeStamp
-    "C types used by the driver, and their spelling in each Lisp.")
+    #+lispworks
+    ;; (:pointer :void) accepts any FLI pointer as an argument (FLI manual, :void)
+    '((:void . :void) (:ptr . (:pointer :void)) (:u8 . :uint8) (:s32 . :int32) (:u32 . :uint32)
+      (:long . :int64) (:ulong . :uint64) (:u64 . :uint64))
+    #+sbcl
+    '((:void . sb-alien:void)
+      (:ptr . sb-sys:system-area-pointer)
+      (:u8 . (sb-alien:unsigned 8))
+      (:s32 . (sb-alien:signed 32))
+      (:u32 . (sb-alien:unsigned 32))
+      (:long . (sb-alien:signed 64))         ; long, CFIndex (64-bit macOS)
+      (:ulong . (sb-alien:unsigned 64))      ; unsigned long, ItemCount, ByteCount
+      (:u64 . (sb-alien:unsigned 64)))       ; MIDITimeStamp
+    #-(or lispworks sbcl) '()
+    "C types used by the driver: (type . spelling in the Lisp at hand).")
 
   (defun c-type (type)
     "Spelling of the C TYPE for the Lisp at hand."
     (let ((entry (assoc type *c-types*)))
       (unless entry (error "define-c: unknown C type ~S" type))
-      #+lispworks (second entry)
-      #-lispworks (third entry))))
+      (cdr entry))))
 
 (defmacro define-c (name c-name module result &rest args)
   "Defines NAME as a call to the C function C-NAME of MODULE (a name registered by
@@ -73,15 +79,20 @@ register-frameworks), returning RESULT, with ARGS a list of (name type)."
   "Libraries of the driver: (module path).")
 
 (defun coremidi-available-p ()
-  "True if this system has CoreMIDI."
-  (and (probe-file (second (first *frameworks*))) t))
+  "True if this system has CoreMIDI. Since macOS 11 the binaries of the system libraries are
+only in the dyld shared cache: CoreMIDI.framework/CoreMIDI is a dangling link (probe-file gives
+NIL in LispWorks), but dlopen still finds it. The folder of the framework is tested instead."
+  (and (probe-file "/System/Library/Frameworks/CoreMIDI.framework/") t))
+
+(defvar *frameworks-registered* nil "True once register-frameworks has run.")
 
 (defun register-frameworks ()
   "Makes the libraries of the driver known to the Lisp (nothing to do without CoreMIDI)."
   (when (coremidi-available-p)
     (loop for (module path) in *frameworks*
           do #+lispworks (fli:register-module module :real-name path)
-             #+sbcl (progn module (sb-alien:load-shared-object path :dont-save t)))))
+             #+sbcl (progn module (sb-alien:load-shared-object path :dont-save t)))
+    (setf *frameworks-registered* t)))
 
 (register-frameworks)
 
@@ -111,7 +122,7 @@ register-frameworks), returning RESULT, with ARGS a list of (name type)."
 (defun buffer-pointer (buffer offset)
   "Pointer stored at OFFSET of BUFFER."
   #+lispworks (fli:dereference (fli:make-pointer :address (+ (fli:pointer-address buffer) offset)
-                                                 :type :pointer))
+                                                 :type '(:pointer :void)))
   #+sbcl (sb-sys:sap-ref-sap buffer offset))
 
 (defun null-pointer ()
@@ -330,6 +341,7 @@ destination whose name contains the i-th element of TARGETS, when it is a string
 virtual source named by the i-th element of NAMES. ADVANCE (ms) sets *coremidi-advance*.
 Returns the names of the endpoints, port by port."
   (unless (coremidi-available-p) (error "CoreMIDI absent de ce système."))
+  (unless *frameworks-registered* (register-frameworks))
   (coremidi-close)
   (ensure-buffers)
   (with-lock-held

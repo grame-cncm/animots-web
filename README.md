@@ -24,9 +24,9 @@ Portage en JavaScript d'**Animots**, l'installation sonore du Parc de Gerland (2
 | 5 | Lecteur Web MIDI et interface | **fait** ; essayé en sortie simulée, pas encore avec Kontakt |
 | 6 | Exploitation continue : exécuteur Node headless, launchd, chien de garde | **exécuteur fait** ; essais accélérés faits (450 h de parties, 12 h de son, voir « Robustesse ») ; essai réel de 72 h et essai avec Kontakt à faire |
 | — | Échantillonneur intégré (RustySynth), à la place de Kontakt | **prototype** : page et exécuteur, SoundFont du multi ; 299 échantillons du multi introuvables, pas encore essayé sur une carte 16 voies |
-| — | Code Lisp d'origine sur une émulation de MidiShare (`lisp/`), dans LispWorks, sortie CoreMIDI | **étapes 1 à 5 faites** : tout CLCE, Prorythme et Gerland se charge ; noyau MidiShare, partition (`CLCE.framework`) et lecteur émulés ; sur 860 cas, `*out*` est identique au banc de la phase 4 ; pilote CoreMIDI essayé sous SBCL ; essais dans LispWorks à faire |
+| — | Code Lisp d'origine sur une émulation de MidiShare (`lisp/`), dans LispWorks, sortie CoreMIDI | **étapes 1 à 5 faites, étape 6 en cours** : tout CLCE, Prorythme et Gerland se charge ; noyau MidiShare, partition (`CLCE.framework`) et lecteur émulés ; sur 860 cas, `*out*` est identique au banc de la phase 4 ; pilote CoreMIDI essayé sous SBCL ; session répétée sous SBCL ; essai dans LispWorks à faire (`lisp/lance-gerland.lisp`) |
 
-La suite compte 281 tests (`npm test`).
+La suite compte 282 tests (`npm test`).
 
 ## Lancer les tests
 
@@ -109,9 +109,11 @@ Les versions plus récentes (2015, 2017), d'où le portage était parti, n'en di
 
 Une seconde voie, décidée le 2 décembre 2026 : faire jouer Animots par le code Lisp de 2013 lui-même, dans **LispWorks Personal 8.1**, sans aucune partie native. MidiShare, le framework C de la partition (`CLCE.framework`) et la bibliothèque Player sont remplacés par une émulation en Lisp, qui garde les noms de leurs fonctions C. Tous les fichiers Lisp de CLCE qui les appellent se chargent donc sans modification. La sortie MIDI passera par CoreMIDI, appelé par la FLI de LispWorks. L'analyse et le plan sont hors du dépôt (`analyse-clce-lisp-sans-natif.md`, à côté du plan du portage).
 
-**État : étape 5 sur 7.** Tout se charge. Le noyau MidiShare, la partition de `CLCE.framework` (fonctions `S…`) et la bibliothèque Player sont émulés (sections suivantes). Gerland calcule ses partitions sur cette émulation, à l'identique du banc de la phase 4, et `player1` les joue. Le pilote CoreMIDI envoie la sortie sur deux sources virtuelles ou sur deux bus IAC. Il a été essayé pour de vrai sous SBCL, mais pas encore dans LispWorks (étape 6). Les fonctions encore en bouchon signalent une erreur qui les nomme.
+**État : étape 6 sur 7, en cours.** Tout se charge. Le noyau MidiShare, la partition de `CLCE.framework` (fonctions `S…`) et la bibliothèque Player sont émulés (sections suivantes). Gerland calcule ses partitions sur cette émulation, à l'identique du banc de la phase 4, et `player1` les joue. Le pilote CoreMIDI envoie la sortie sur deux sources virtuelles ou sur deux bus IAC. Il a été essayé pour de vrai sous SBCL. Une session complète, lancée comme par l'image de 2013, a été répétée sous SBCL en temps réel ; l'essai dans LispWorks et l'écoute dans Kontakt restent à faire (« Essais d'une session »). Les fonctions encore en bouchon signalent une erreur qui les nomme.
 
-**Charger dans LispWorks.** L'édition Personal n'a pas de fichier d'initialisation. À chaque session, charger `lisp/charge-animots.lisp` depuis l'IDE (menu File > Load…, ou `(load "…/lisp/charge-animots.lisp")` dans le Listener). Le code est chargé dans le paquet `ANIMOTS`, qui tient lieu de `CL-USER`.
+**Charger dans LispWorks.** L'édition Personal n'a pas de fichier d'initialisation. À chaque session, charger `lisp/charge-animots.lisp` depuis l'IDE (menu File > Load…, ou `(load "…/lisp/charge-animots.lisp")` dans le Listener). Pour jouer Gerland, charger plutôt `lisp/lance-gerland.lisp` (« Essais d'une session »). Le code est chargé dans le paquet `ANIMOTS`, qui tient lieu de `CL-USER`.
+
+**Compilation.** LispWorks n'a pas de compilateur automatique : il interprète les fonctions qu'il lit dans un fichier source. Elles sont alors dix fois plus lentes et prennent bien plus de pile : un calcul de Prorythme lancé par un bouton de Gerland débordait la pile du processus des fenêtres. En 2013, Gerland tournait depuis une image de code compilé. Sous LispWorks, `charge-animots.lisp` compile donc chaque fichier dans `out/fasl/<Lisp>-<version>/`, puis charge le fichier compilé. Le premier chargement compile les 28 fichiers ; les suivants ne recompilent qu'un fichier modifié, ceux qui le suivent dans l'ordre de chargement, ou tout si le chargeur a changé. Une seule forme est évaluée avant la compilation : le `(use-package :midishare)` de `2-MidiShare-Extension.lisp`, que `compile-file` n'appliquerait qu'au chargement. SBCL compile déjà ce qu'il charge ; `cl-user::*animots-compiler*`, vrai avant le chargement, lui fait prendre le chemin de LispWorks.
 
 **Vérifier sous SBCL** (aussi lancé par `npm test`, sauté sans SBCL) :
 
@@ -129,6 +131,7 @@ node validation/coremidi-essai.js --avance 30 --charge
 - `sbcl-score.lisp` lance ceux de l'émulation de `CLCE.framework`.
 - `sbcl-player.lisp` lance ceux de la bibliothèque Player, puis fait jouer 16 parties de Gerland par `player1`, en horloge simulée.
 - `coremidi-essai.js` essaie le pilote CoreMIDI pour de vrai, sans son (macOS, avec `@julusian/midi`). `npm test` en lance deux essais courts.
+- `sbcl-session.lisp` répète une session de Gerland en temps réel, sans sortie (« Essais d'une session »). `npm test` en lance une de 9 s.
 - `compare-emulation.js` compare la partition `*out*` calculée sur l'émulation à celle du banc de la phase 4. `npm test` n'en lance qu'une graine, en 2 s ; les 20 graines prennent 10 s.
 
 ### L'émulation de MidiShare
@@ -233,22 +236,65 @@ Le chargement n'ouvre pas le pilote : sans `coremidi-open`, rien ne sort.
   | ramasse-miettes saturé, avance de 30 ms | 30,04 ms | 30,10 ms | 30,17 ms |
   | bus IAC, avance de 50 ms | 50,10 ms | 50,45 ms | 50,45 ms |
 
-  CoreMIDI respecte donc un horodatage futur, sur une source virtuelle comme sur un bus IAC : il ne livre le message qu'à son heure. Avec une avance, Kontakt reçoit chaque note à l'heure même si l'horloge de l'émulation a pris du retard. L'avance reste à 0 par défaut, comme le pilote de MidiShare en 2013 ; le choix se fera dans LispWorks (étape 6).
+  CoreMIDI respecte donc un horodatage futur, sur une source virtuelle comme sur un bus IAC : il ne livre le message qu'à son heure. Avec une avance, Kontakt reçoit chaque note à l'heure même si l'horloge de l'émulation a pris du retard. L'avance reste à 0 par défaut, comme le pilote de MidiShare en 2013 ; le choix se fera dans LispWorks (étape 6), d'après le retard de l'horloge que donne le journal d'essai.
 - **Bus IAC.** Le gestionnaire IAC de macOS change un key-on de vélocité nulle, la fin de note de MidiShare, en key-off de vélocité 64. Les sources virtuelles transmettent les octets tels quels.
 - **Octets de données.** Le noyau ne les masque pas à 7 bits, comme le C. Une valeur de 128 ou plus donnerait un message invalide, que CoreMIDI déforme. Gerland n'en produit pas.
+
+### Essais d'une session (étape 6)
+
+En 2013, l'image enregistrée de LispWorks appelait `restart-function` à son démarrage : `open-play-session` ouvre le journal de session, crée le générateur de parties et la fenêtre de commande, puis le bouton Démarrer lance la première partie. Gerland enchaîne ensuite ses parties de lui-même, par ses minuteries. L'édition Personal n'enregistre pas d'image : `lisp/lance-gerland.lisp` en tient lieu.
+
+**Dans LispWorks.** Régler en tête de `lisp/lance-gerland.lisp` les destinations (sources virtuelles « Animots A » et « Animots B » par défaut, ou bus IAC), l'avance de l'horodatage et la période du journal, puis charger le fichier depuis l'IDE (File > Load…). Il charge Animots s'il ne l'est pas déjà, ouvre CoreMIDI, puis appelle `restart-function`. Pour finir et écrire le bilan, évaluer dans le Listener :
+
+```lisp
+(animots::arreter-essai)
+```
+
+Le bouton Arrèter de Gerland arrête la musique, mais sans bilan. L'édition Personal se ferme d'elle-même au bout de 5 heures : il faut appeler `arreter-essai` avant.
+
+**Le journal d'essai** (`lisp/essai-session.lisp`, commun à LispWorks et SBCL) est `out/essai-AAAAMMJJ-HHMMSS.log`. Il reçoit une ligne par période (60 s par défaut) :
+
+- le temps écoulé et le nombre de parties jouées ;
+- le tas (dans LispWorks, avec la génération 2, où une fuite se voit d'abord) ;
+- le retard de l'horloge MidiShare : le plus grand retard d'un tic sur la période, et le nombre de tics traités à plus de 2 ms de leur date ;
+- les erreurs attrapées par MidiShare émulé, les messages MIDI envoyés et les notes tenues.
+
+Les lignes « ATTENTION » du noyau y sont aussi écrites. Le bilan final donne l'évolution du tas : le minimum du premier tiers de l'essai et celui du dernier tiers, qui suivent le tas vivant. Une erreur attrapée, ou une note encore tenue après l'arrêt, ajoute une ligne « ATTENTION ». Le journal de Gerland lui-même, une entrée par partie, s'écrit dans `out/animots-session` : le dossier `/Documents/PAJ/` de 2013 ne peut plus être créé à la racine du disque (`emul/environment.lisp`).
+
+**Répétition sous SBCL**, en temps réel et sans aucune sortie (le pilote compte les messages et suit les notes tenues) :
+
+```bash
+sbcl --script lisp/sbcl-session.lisp --minutes 60
+```
+
+Le code de sortie vaut 1 si le journal contient une ligne « ATTENTION » ou si aucune partie n'a été jouée. `npm test` en lance une de 9 s. La répétition éprouve l'enchaînement des parties par les minuteries, l'horloge réelle et le lecteur. Elle laisse de côté les fenêtres CAPI, le tas et le ramasse-miettes de LispWorks, et la sortie CoreMIDI : c'est l'objet de l'essai dans LispWorks, avec l'écoute dans Kontakt.
+
+**Premier lancement dans LispWorks** (2 décembre 2026, LispWorks Personal 8.1.2, macOS 26, sources virtuelles, sans avance). Il a mis au jour quatre points, corrigés depuis :
+
+- le lecteur des types C de `coremidi.lisp` rencontrait des symboles de `SB-ALIEN`, paquet que LispWorks n'a pas : chaque Lisp a maintenant sa table ;
+- depuis macOS 11, les bibliothèques du système ne sont plus des fichiers sur le disque (cache partagé de dyld) : `CoreMIDI.framework/CoreMIDI` est un lien vers rien, et `probe-file` de LispWorks répond NIL. Le pilote teste le dossier du framework ;
+- la fenêtre du lecteur de 2013 (`2-Player-Window.lisp`) écrit sa position dans quatre champs depuis une minuterie, que LispWorks exécute dans le processus courant. AppKit se bloquait (curseur qui tourne, toutes les fenêtres figées : le fil principal et celui de la minuterie s'attendaient). `emul/environment.lisp` redéfinit `start-timer` pour que la minuterie passe `update-pos` au processus de la fenêtre (`capi:execute-with-interface-if-alive`), comme LispWorks le recommande. Gerland faisait déjà ainsi pour ses propres champs ;
+- le code interprété débordait la pile (point précédent) : il est maintenant compilé.
+
+Une fois compilé, Gerland enchaîne ses parties. Les deux premières minutes : aucune erreur, tas stable (environ 50 Mo, dont 3 Mo en génération 2). L'horloge de l'émulation prend en revanche du retard : 212 tics sur 720 à plus de 2 ms de leur date, 5 ms au plus, quand SBCL n'en a aucun. La cause (attente avec délai ou résolution de l'horloge de LispWorks) reste à mesurer. Une avance de l'horodatage CoreMIDI de 10 ms ou plus l'absorberait (« Le pilote CoreMIDI »).
+
+**Répétition sous SBCL** (2 décembre 2026, graine 2013, 38 premières minutes) : 17 parties, aucune erreur ni ligne « ATTENTION », aucun tic à plus de 2 ms de sa date. Le tas oscille entre 52 et 102 Mo au gré du ramasse-miettes ; son minimum passe de 52,5 Mo sur le premier tiers à 59,2 Mo sur le dernier, à suivre sur une session plus longue.
 
 ### Fichiers
 
 | Fichier | Rôle |
 |---|---|
-| `charge-animots.lisp` | chargement, commun à LispWorks et SBCL : ordre des fichiers, ISO-8859-1, fins de ligne d'origine (CR ou LF) |
+| `charge-animots.lisp` | chargement, commun à LispWorks et SBCL : ordre des fichiers, ISO-8859-1, fins de ligne d'origine (CR ou LF), compilation dans `out/fasl/` sous LispWorks |
 | `sbcl-charge.lisp` | chargement et vérification sous SBCL |
 | `sbcl-midishare.lisp` | tests unitaires de l'émulation de MidiShare, sous SBCL |
 | `sbcl-score.lisp` | tests unitaires de l'émulation de `CLCE.framework` (essai du C reconstitué), sous SBCL |
 | `sbcl-player.lisp` | tests de l'émulation de la bibliothèque Player et parties de Gerland jouées par `player1`, sous SBCL |
 | `sbcl-coremidi.lisp` | essai réel du pilote CoreMIDI sous SBCL, piloté par `validation/coremidi-essai.js` |
+| `lance-gerland.lisp` | lance Gerland dans LispWorks, à la place de l'image de 2013 : CoreMIDI, journal d'essai, `restart-function` |
+| `essai-session.lisp` | journal d'essai d'une session (tas, retard de l'horloge, erreurs, notes tenues) et bilan, pour LispWorks et SBCL |
+| `sbcl-session.lisp` | répétition d'une session en temps réel sous SBCL, sortie muette |
 | `sbcl-banc.lisp` | calcule les cas du banc de la phase 4 sur l'émulation, pour `validation/compare-emulation.js` |
-| `cales/sbcl.lisp` | sous SBCL, ce que LispWorks fournit : `mp` (processus, minuteries) et `capi` (fenêtres sans effet, interfaces réduites à des classes vides) |
+| `cales/sbcl.lisp` | sous SBCL, ce que LispWorks fournit : `mp` (processus, minuteries) et `capi` (fenêtres sans effet ; une interface devient une classe vide, dont les accesseurs de panneaux rendent NIL) |
 | `emul/paquets.lisp` | paquets `MIDISHARE` (exports d'origine) et `ANIMOTS` ; `quit` et `lisp-image-name` de LispWorks |
 | `emul/midishare.lisp` | à la place de `0-MidiShare-CFFI.lisp` : noyau MidiShare (section précédente) |
 | `emul/coremidi.lisp` | pilote de sortie CoreMIDI, FLI de LispWorks ou `sb-alien` de SBCL (section précédente) |
@@ -256,6 +302,7 @@ Le chargement n'ouvre pas le pilote : sans `coremidi-open`, rien ne sort.
 | `emul/score.lisp` | à la place de `4-Midi-Score-Interface.lisp` : fonctions `S…` de `CLCE.framework` (section précédente) |
 | `emul/player.lisp` | à la place de `0-Player.lisp` : bibliothèque Player (section précédente) |
 | `emul/restorations.lisp` | `msh-seq-all-duration` et `msh-seq-duration`, perdues, réécrites (section précédente) |
+| `emul/environment.lisp` | journal de session de Gerland dans `out/` au lieu de `/Documents/PAJ/` ; minuterie de la fenêtre du lecteur passée au processus de la fenêtre ; taille du tas |
 | `emul/midifile.lisp` | à la place de `0-MidiFile-Interface.lisp` : fichiers MIDI, hors du plan (Gerland n'en lit ni n'en écrit) |
 | `clce/` | les fichiers CLCE de 2013 chargés sans modification (ci-dessous) |
 | `reference/clce-framework/` | le C de `CLCE.framework`, reconstitué d'après le désassemblage i386 : référence de `emul/score.lisp` (voir son README) |
@@ -687,6 +734,9 @@ lisp/
   sbcl-score.lisp         tests unitaires de l'émulation de CLCE.framework (lancés par npm test)
   sbcl-player.lisp        tests de l'émulation du Player, parties jouées par player1 (lancés par npm test)
   sbcl-coremidi.lisp      essai réel du pilote CoreMIDI, écouté par validation/coremidi-essai.js
+  lance-gerland.lisp      lance Gerland dans LispWorks (CoreMIDI, journal d'essai, restart-function)
+  essai-session.lisp      journal d'essai d'une session et bilan (LispWorks, SBCL)
+  sbcl-session.lisp       répétition d'une session en temps réel sous SBCL, sortie muette
   sbcl-banc.lisp          cas du banc de la phase 4 calculés sur l'émulation
   emul/                   émulation de MidiShare, de CLCE.framework et de la bibliothèque Player
   cales/sbcl.lisp         sous SBCL, les paquets mp et capi de LispWorks

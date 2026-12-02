@@ -14,6 +14,15 @@
 ;;;; temps, comme en 2013. Les fichiers de Prorythme suivent l'ordre du banc de la phase 4
 ;;;; (validation/lisp/harness.lisp), déjà éprouvé.
 ;;;;
+;;;; Compilation : LispWorks n'a pas de compilateur automatique, il interprète les fonctions
+;;;; qu'il lit dans un fichier source (dix fois plus lentes, et bien plus gourmandes en pile : un
+;;;; calcul de Prorythme déborde la pile du processus des fenêtres). En 2013, Gerland tournait
+;;;; depuis une image de code compilé. Sous LispWorks, chaque fichier est donc compilé dans
+;;;; out/fasl/<Lisp>-<version>/, puis le fichier compilé est chargé. Un fichier n'est recompilé
+;;;; que s'il a changé, ou si un fichier qui le précède dans *ordre* l'a été. SBCL compile déjà
+;;;; tout ce qu'il charge : il charge les sources, sauf si cl-user::*animots-compiler* est vrai
+;;;; avant le chargement (pour éprouver ce chemin sous SBCL).
+;;;;
 ;;;; Les fichiers de 2013 sont lus en ISO-8859-1, avec leurs fins de ligne d'origine (CR pour
 ;;;; 1-Clos-extension.lisp, LF pour les autres), sans être modifiés. Ils sont chargés dans le
 ;;;; paquet ANIMOTS (lisp/emul/paquets.lisp), qui tient lieu de CL-USER.
@@ -59,10 +68,38 @@
     (:source "clce/4Processus.lisp")
     (:ancien "clce/8Player.lisp")
     (:emul "emul/restorations.lisp")           ; msh-seq-all-duration, msh-seq-duration (perdues)
-    (:source "Gerland2013-4.lsp"))
+    (:source "Gerland2013-4.lsp")
+    (:emul "emul/environment.lisp"))           ; journal de session hors de /Documents/PAJ/, tas
   "Fichiers à charger, dans l'ordre : (genre chemin). :emul est un fichier de l'émulation (UTF-8),
 relatif à lisp/ ; :ancien un fichier CLCE de 2013 copié dans lisp/clce/ ; :source un fichier de
 2013 déjà présent dans source/ (Prorythme et Gerland, communs avec le portage JavaScript).")
+
+(defvar *compiler*
+  (if (boundp 'cl-user::*animots-compiler*)
+      (symbol-value 'cl-user::*animots-compiler*)
+      #+lispworks t #-lispworks nil)
+  "Vrai : compiler chaque fichier dans *dossier-fasl* et charger le fichier compilé (LispWorks).")
+
+(defvar *dossier-fasl*
+  (merge-pathnames (format nil "out/fasl/~A-~A/"
+                           (substitute #\- #\Space (lisp-implementation-type))
+                           (substitute #\- #\Space (lisp-implementation-version)))
+                   *racine-projet*)
+  "Dossier des fichiers compilés (out/ est ignoré par git).")
+
+(defparameter *avant-compilation*
+  '(("clce/2-MidiShare-Extension.lisp" . (use-package :midishare :animots)))
+  "Formes à évaluer avant de compiler un fichier : (fichier . forme). compile-file n'évalue à la
+lecture que in-package ; le (use-package :midishare) que ce fichier fait au niveau supérieur
+n'agirait qu'au chargement du fichier compilé, et les symboles de MidiShare qu'il emploie
+seraient d'abord créés dans ANIMOTS (conflit de noms au chargement).")
+
+(defvar *date-chargeur* (file-write-date (or *load-truename* (merge-pathnames "charge-animots.lisp" *racine*)))
+  "Date de ce fichier : un fichier compilé plus ancien est recompilé.")
+
+(defvar *compiles* '() "Fichiers compilés par le dernier chargement.")
+(defvar *echecs-compilation* '()
+  "Fichiers dont compile-file a signalé un échec (erreur ou avertissement) : voir *avertissements*.")
 
 (defvar *fichiers-charges* '() "Fichiers chargés, dans l'ordre.")
 (defvar *avertissements* '() "Avertissements du chargement : (fichier . message).")
@@ -101,17 +138,71 @@ relatif à lisp/ ; :ancien un fichier CLCE de 2013 copié dans lisp/clce/ ; :sou
   (let ((*package* (find-package :cl-user)))
     (load chemin :external-format :utf-8)))
 
+(defun format-externe (genre chemin)
+  "Format externe de CHEMIN pour compile-file."
+  (cond ((eq genre :emul) :utf-8)
+        #+lispworks (t (list :latin-1 :eol-style (fins-de-ligne chemin)))
+        #-lispworks (t :latin-1)))
+
+(defun chemin-fasl (genre relatif)
+  "Fichier compilé de (GENRE RELATIF)."
+  (compile-file-pathname
+   (merge-pathnames (concatenate 'string (if (eq genre :source) "source/" "lisp/") relatif)
+                    *dossier-fasl*)))
+
+(defun source-compilable (genre chemin fasl)
+  "Le fichier à donner à compile-file : CHEMIN, ou sous SBCL, pour un fichier à fins de ligne CR,
+une copie à fins de ligne LF à côté de FASL (SBCL ne connaît pas les fins de ligne CR)."
+  (declare (ignorable genre fasl))
+  #+lispworks chemin
+  #-lispworks
+  (if (and (not (eq genre :emul)) (eq (fins-de-ligne chemin) :cr))
+      (let ((copie (make-pathname :type "lisp" :defaults fasl)))
+        (with-open-file (in chemin :external-format :latin-1)
+          (with-open-file (out copie :direction :output :if-exists :supersede :external-format :latin-1)
+            (loop for c = (read-char in nil) while c
+                  do (write-char (if (char= c #\Return) #\Newline c) out))))
+        copie)
+      chemin))
+
+(defun charger-compile (genre chemin fasl forcer)
+  "Compile CHEMIN dans FASL si FORCER, si FASL manque ou s'il est plus ancien, puis charge FASL.
+Rend vrai si le fichier a été compilé."
+  (let ((compiler (or forcer (not (probe-file fasl))
+                      (< (file-write-date fasl) (max (file-write-date chemin) *date-chargeur*))))
+        (*package* (find-package (if (eq genre :emul) :cl-user :animots))))
+    (when compiler
+      (ensure-directories-exist fasl)
+      (let ((avant (assoc *fichier-courant* *avant-compilation* :test #'string=)))
+        (when avant (eval (cdr avant))))
+      (multiple-value-bind (sortie avertissements echec)
+          (compile-file (source-compilable genre chemin fasl) :output-file fasl
+                        :external-format (format-externe genre chemin) :verbose nil :print nil)
+        (declare (ignore avertissements))
+        (unless sortie (error "La compilation de ~A a échoué." chemin))
+        (push *fichier-courant* *compiles*)
+        (when echec (push *fichier-courant* *echecs-compilation*))))
+    (load fasl)
+    compiler))
+
 (defun charger (&key (taire-avertissements t))
   "Charge tous les fichiers de *ORDRE*. Les avertissements sont recueillis dans *AVERTISSEMENTS*
 (et tus si TAIRE-AVERTISSEMENTS). Rend la liste des fichiers chargés."
-  (setf *fichiers-charges* '() *avertissements* '())
+  (setf *fichiers-charges* '() *avertissements* '() *compiles* '() *echecs-compilation* '())
   (handler-bind ((warning (lambda (c)
                             (push (cons *fichier-courant* (princ-to-string c)) *avertissements*)
                             (when taire-avertissements (muffle-warning c)))))
-    (loop for (genre relatif) in *ordre*
+    (loop with forcer = nil
+          for (genre relatif) in *ordre*
           for p = (chemin genre relatif)
           do (setf *fichier-courant* relatif)
-             (if (eq genre :emul) (charger-emul p) (charger-ancien p))
+             (cond (*compiler*
+                    ;; un fichier recompilé fait recompiler tous ceux qui le suivent (macros,
+                    ;; constantes, structures qu'ils peuvent employer)
+                    (when (charger-compile genre p (chemin-fasl genre relatif) forcer)
+                      (setf forcer t)))
+                   ((eq genre :emul) (charger-emul p))
+                   (t (charger-ancien p)))
              (push relatif *fichiers-charges*)))
   (setf *fichier-courant* nil)
   (setf *fichiers-charges* (nreverse *fichiers-charges*)))
@@ -120,3 +211,6 @@ relatif à lisp/ ; :ancien un fichier CLCE de 2013 copié dans lisp/clce/ ; :sou
 
 (format t "~&;; Animots chargé : ~D fichiers, ~D avertissements.~%"
         (length *fichiers-charges*) (length *avertissements*))
+(when *compiler*
+  (format t ";; Compilés dans ~A : ~D fichier(s)~@[ ; échec signalé par compile-file pour ~{~A~^, ~}~].~%"
+          (namestring *dossier-fasl*) (length *compiles*) (reverse *echecs-compilation*)))

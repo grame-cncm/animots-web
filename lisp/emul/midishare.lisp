@@ -1008,11 +1008,35 @@ application has received events. NIL removes it."
         (when (and alarm (eq a (appl (appl-refnum a))))
           (guarded-call "une alarme de réception" alarm (appl-refnum a)))))))
 
+;;; Lateness of the real clock: how long after its date each tick is processed (a tick is a date
+;;; with pending entries; the clock sleeps between them). A tick late by more than a millisecond
+;;; or two means the clock thread was held up (garbage collection, load); the trial journal
+;;; (lisp/essai-session.lisp) reports these figures.
+
+(defvar *ticks-processed* 0 "Ticks processed by the real clock since the last reset.")
+(defvar *max-lateness* 0 "Largest lateness of a tick of the real clock (ms) since the last reset.")
+(defvar *late-ticks* 0 "Ticks of the real clock processed more than 2 ms late since the last reset.")
+
+(defun reset-lateness ()
+  "Resets the lateness figures of the real clock; returns their previous values:
+ticks processed, largest lateness (ms), ticks more than 2 ms late."
+  (with-lock-held
+    (multiple-value-prog1 (values *ticks-processed* *max-lateness* *late-ticks*)
+      (setf *ticks-processed* 0 *max-lateness* 0 *late-ticks* 0))))
+
+(defun note-lateness (tick)
+  "Records the lateness of TICK, processed now by the real clock."
+  (let ((late (- (real-time-ms) tick)))
+    (incf *ticks-processed*)
+    (when (> late *max-lateness*) (setf *max-lateness* late))
+    (when (> late 2) (incf *late-ticks*))))
+
 (defun process-until (limit)
   "Processes, tick by tick, every pending entry up to date LIMIT included (lock held)."
   (loop for tick = (next-date)
         while (and tick (<= tick limit))
-        do (let ((ready '()))
+        do (when (eq *clock* :real) (note-lateness tick))
+           (let ((ready '()))
              (loop while (eql (next-date) tick)
                    do (push (pending-ev (heap-pop)) ready))
              (let ((*tick-time* tick))
