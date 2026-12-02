@@ -24,9 +24,9 @@ Portage en JavaScript d'**Animots**, l'installation sonore du Parc de Gerland (2
 | 5 | Lecteur Web MIDI et interface | **fait** ; essayé en sortie simulée, pas encore avec Kontakt |
 | 6 | Exploitation continue : exécuteur Node headless, launchd, chien de garde | **exécuteur fait** ; essais accélérés faits (450 h de parties, 12 h de son, voir « Robustesse ») ; essai réel de 72 h et essai avec Kontakt à faire |
 | — | Échantillonneur intégré (RustySynth), à la place de Kontakt | **prototype** : page et exécuteur, SoundFont du multi ; 299 échantillons du multi introuvables, pas encore essayé sur une carte 16 voies |
-| — | Code Lisp d'origine sur une émulation de MidiShare (`lisp/`), dans LispWorks, sortie CoreMIDI | **étapes 1 et 2 faites** : tout CLCE, Prorythme et Gerland se charge ; noyau MidiShare émulé (événements, séquences, ordonnanceur, tâches, sortie), vérifié sous SBCL ; partition, lecteur et sortie CoreMIDI à écrire |
+| — | Code Lisp d'origine sur une émulation de MidiShare (`lisp/`), dans LispWorks, sortie CoreMIDI | **étapes 1 à 3 faites** : tout CLCE, Prorythme et Gerland se charge ; noyau MidiShare et partition (`CLCE.framework`) émulés ; sur 860 cas, `*out*` est identique au banc de la phase 4 ; lecteur et sortie CoreMIDI à écrire |
 
-La suite compte 275 tests (`npm test`).
+La suite compte 278 tests (`npm test`).
 
 ## Lancer les tests
 
@@ -109,7 +109,7 @@ Les versions plus récentes (2015, 2017), d'où le portage était parti, n'en di
 
 Une seconde voie, décidée le 2 décembre 2026 : faire jouer Animots par le code Lisp de 2013 lui-même, dans **LispWorks Personal 8.1**, sans aucune partie native. MidiShare, le framework C de la partition (`CLCE.framework`) et la bibliothèque Player sont remplacés par une émulation en Lisp, qui garde les noms de leurs fonctions C. Tous les fichiers Lisp de CLCE qui les appellent se chargent donc sans modification. La sortie MIDI passera par CoreMIDI, appelé par la FLI de LispWorks. L'analyse et le plan sont hors du dépôt (`analyse-clce-lisp-sans-natif.md`, à côté du plan du portage).
 
-**État : étape 2 sur 7.** Tout se charge, et le noyau MidiShare est émulé (section suivante). La partition (fonctions `S…`), le lecteur et la sortie CoreMIDI sont encore des bouchons : un appel signale une erreur qui nomme la fonction et l'étape du plan qui l'écrira.
+**État : étape 3 sur 7.** Tout se charge. Le noyau MidiShare et la partition de `CLCE.framework` (fonctions `S…`) sont émulés (sections suivantes). Gerland calcule ses partitions sur cette émulation, à l'identique du banc de la phase 4. Le lecteur et la sortie CoreMIDI sont encore des bouchons : un appel signale une erreur qui nomme la fonction et l'étape du plan qui l'écrira.
 
 **Charger dans LispWorks.** L'édition Personal n'a pas de fichier d'initialisation. À chaque session, charger `lisp/charge-animots.lisp` depuis l'IDE (menu File > Load…, ou `(load "…/lisp/charge-animots.lisp")` dans le Listener). Le code est chargé dans le paquet `ANIMOTS`, qui tient lieu de `CL-USER`.
 
@@ -118,21 +118,26 @@ Une seconde voie, décidée le 2 décembre 2026 : faire jouer Animots par le cod
 ```bash
 sbcl --script lisp/sbcl-charge.lisp
 sbcl --script lisp/sbcl-midishare.lisp
+sbcl --script lisp/sbcl-score.lisp
+node validation/compare-emulation.js --seeds 20
 ```
 
-Le premier script charge tout. Il vérifie ensuite que l'application « clce » est ouverte et connectée, que `*out*` existe, et que Prorythme, Gerland et le lecteur de 2013 sont chargés. Il fait enfin jouer l'émulation à travers CLCE, en horloge simulée : une note envoyée par `clce`, et une fonction différée par `midi-funcall`. Le second script lance les tests unitaires de l'émulation de MidiShare.
+- `sbcl-charge.lisp` charge tout. Il vérifie ensuite que l'application « clce » est ouverte et connectée, que `*out*` existe, et que Prorythme, Gerland et le lecteur de 2013 sont chargés. Il fait enfin jouer l'émulation à travers CLCE, en horloge simulée : une note envoyée par `clce`, et une fonction différée par `midi-funcall`.
+- `sbcl-midishare.lisp` lance les tests unitaires de l'émulation de MidiShare.
+- `sbcl-score.lisp` lance ceux de l'émulation de `CLCE.framework`.
+- `compare-emulation.js` compare la partition `*out*` calculée sur l'émulation à celle du banc de la phase 4. `npm test` n'en lance qu'une graine, en 2 s ; les 20 graines prennent 10 s.
 
 ### L'émulation de MidiShare
 
 `emul/midishare.lisp` suit le source C de MidiShare (`~/Developpements/midishare`, GRAME, licence MPL 2.0), et non sa documentation. Chaque fonction cite le fichier C qu'elle reproduit.
 
-- **Événements.** Ce sont des cellules de 16 octets, disposées comme sur i386 en 2013 et comme le déclare l'interface CFFI. La partie `info` fait 4 octets, que chaque type lit à sa façon : `pitch` et `vel` sont des octets, `dur` un short. Les champs se lisent et s'écrivent avec les tables de `msEvents.c`, anomalies comprises :
+- **Événements.** Ce sont des cellules de 16 octets, disposées comme sur i386 en 2013 et comme le déclare l'interface CFFI. La partie `info` fait 4 octets, que chaque type lit à sa façon : `pitch` et `vel` sont des octets, `dur` un entier de 16 bits. Les champs se lisent et s'écrivent avec les tables de `msEvents.c`, anomalies comprises :
   - un petit événement rend sa durée pour tout index à partir de 2 ;
   - un décalage SMPTE ajoute ses bits par un OU, sans effacer les anciens ;
   - un index hors des champs est ignoré à l'écriture et lu 0.
   
   Les valeurs sont tronquées comme en C : une date sur 32 bits sans signe, un octet modulo 256.
-- **Durée d'une note sur 16 bits.** Elle est lue avec son signe : 40 000 donne −25 536. La fin de la note est datée de `date + dur`, comme dans le pilote de MidiShare. Une note de plus de 32,767 s finit donc au tic suivant : sa fin tombe dans le passé, sauf si sa date est inférieure à 25 536, auquel cas l'addition déborde vers une date lointaine. C'est le comportement attendu en 2013. Il reste à vérifier si Gerland produit de telles notes.
+- **Durée d'une note sur 16 bits.** Dans le C de MidiShare, c'est un `unsigned short` : `MidiGetField`, le pilote et le Player la lisent sans signe, de 0 à 65 535. L'interface CFFI la déclarait `:short`, si bien que l'accesseur Lisp `dur` la lit avec son signe (40 000 donne −25 536). Les deux lectures portent sur les mêmes 16 bits, et l'émulation garde chacune. Une durée plus longue est réduite modulo 65 536 à l'écriture. La fin d'une note est datée de `date + dur`, la durée lue sans signe, comme dans le pilote de MidiShare. Gerland produit de telles notes (voir « Écarts connus avec le Lisp »).
 - **Séquences** (`msSeq.c`). `MidiAddSeq` insère après les événements de même date.
 - **Ordonnanceur** (`msHandler.c`, `msSorter.c`). Chaque date est traitée comme un tic de MidiShare :
   - un événement en retard part au tic suivant, avant ceux déjà prévus pour ce tic ;
@@ -150,6 +155,28 @@ Le premier script charge tout. Il vérifie ensuite que l'application « clce » 
 - **Mémoire.** Le ramasse-miettes tient lieu des cellules de MidiShare : libérer ne fait rien, et `MidiFreeSpace` rend une grande constante.
 - **Bouchons.** Il en reste pour la synchronisation, le SMPTE, les pilotes et les « slots » de MidiShare 1.9. CLCE ne fait que les référencer.
 
+### L'émulation de `CLCE.framework`
+
+`emul/score.lisp` traduit en Lisp, fonction par fonction, le C reconstitué d'après le binaire i386 du framework (`reference/clce-framework/Score.c`, dont le README décrit chaque fonction). Les fonctions de piste (`Trk…`) ne sont pas traduites : aucun fichier chargé ne les appelle.
+
+- **La partition** est un curseur en « fermeture éclair » :
+  - les événements avant le curseur forment une liste chaînée à rebours, par leur `link` ;
+  - ceux d'après forment une liste dans l'ordre ;
+  - le curseur porte aussi sa position et la date courante.
+- **Anomalies du binaire.** Elles sont reproduites, comme les marque le C (SIC). En particulier :
+  - `SCut` passe à la sélection l'événement qui précède le candidat ;
+  - `SBackwardRead` prend la date du nouvel événement précédent ;
+  - `SRemoveEv` laisse le `link` de l'événement retiré ;
+  - `SMatchKeyOff` laisse la date courante à 0.
+- **Tri (`SSort`).** Sur i386, le tri radix du binaire ordonne les dates aux octets inversés : 256 passe avant 1. La variable `*tri-i386*` choisit entre ce tri, par défaut, et le tri correct de la tranche ppc. Le binaire de 2011 contient les deux tranches. Celle qu'exécutait la machine de Gerland en 2013 n'est pas établie, mais ce devait être un Mac Intel.
+- **Entiers.** Les arguments `long` arrivent de Lisp comme par l'interface CFFI de 2011 : tronqués à 32 bits signés. Seule exception, `most-positive-fixnum`, que `5-Midi-Score.lisp` passe pour « sans limite » : il vaut 536 870 911, sa valeur dans LispWorks 32 bits.
+- **Pointeurs.** La partition nulle et la sélection nulle sont NIL. Là où le binaire plantait (`SSplice` sans événement après le curseur), une erreur Lisp est signalée.
+- **Rappels.** Une sélection rend un entier, dont seul l'octet bas compte, comme le `%al` du binaire. Une sélection qui ne rend pas d'entier compte pour 0. C'est le cas de `c-select-int` quand une erreur y est rattrapée.
+
+**Validation.**
+- `sbcl-score.lisp` reprend une à une les vérifications des fonctions `S…` du programme d'essai du C (`reference/clce-framework/essai/`), avec les mêmes valeurs attendues, auxquelles s'ajoutent celles propres à la traduction (99 en tout).
+- `validation/compare-emulation.js` fait calculer à Gerland, sur l'émulation, les cas du banc de la phase 4 : les 36 séquences, les 6 essais et 12 parties enchaînées, sur 20 graines, avec le même aléa. Il compare ensuite les événements bruts de `*out*`, comme multiensembles. Résultat : les 860 cas sont identiques, soit 2 869 685 événements. Seules 407 notes de la séquence 12 diffèrent, parce que leur durée dépasse 16 bits. Gerland ne se sert toutefois de `*out*` que pour écrire, déplacer le curseur et effacer. Les autres fonctions ne sont vérifiées que par les tests unitaires.
+
 ### Fichiers
 
 | Fichier | Rôle |
@@ -157,15 +184,17 @@ Le premier script charge tout. Il vérifie ensuite que l'application « clce » 
 | `charge-animots.lisp` | chargement, commun à LispWorks et SBCL : ordre des fichiers, ISO-8859-1, fins de ligne d'origine (CR ou LF) |
 | `sbcl-charge.lisp` | chargement et vérification sous SBCL |
 | `sbcl-midishare.lisp` | tests unitaires de l'émulation de MidiShare, sous SBCL |
+| `sbcl-score.lisp` | tests unitaires de l'émulation de `CLCE.framework` (essai du C reconstitué), sous SBCL |
+| `sbcl-banc.lisp` | calcule les cas du banc de la phase 4 sur l'émulation, pour `validation/compare-emulation.js` |
 | `cales/sbcl.lisp` | sous SBCL, ce que LispWorks fournit : `mp` (processus, minuteries) et `capi` (fenêtres, sans effet) |
 | `emul/paquets.lisp` | paquets `MIDISHARE` (exports d'origine) et `ANIMOTS` ; `quit` et `lisp-image-name` de LispWorks |
 | `emul/midishare.lisp` | à la place de `0-MidiShare-CFFI.lisp` : noyau MidiShare (section précédente) |
 | `emul/midi-appl-interface.lisp` | à la place de `2-Midi-Appl-Interface.lisp` : texte d'origine, rappels C devenus fonctions Lisp |
-| `emul/score.lisp` | à la place de `4-Midi-Score-Interface.lisp` : fonctions `S…` de `CLCE.framework` |
+| `emul/score.lisp` | à la place de `4-Midi-Score-Interface.lisp` : fonctions `S…` de `CLCE.framework` (section précédente) |
 | `emul/player.lisp` | à la place de `0-Player.lisp` : bibliothèque Player |
 | `emul/midifile.lisp` | à la place de `0-MidiFile-Interface.lisp` : fichiers MIDI, hors du plan (Gerland n'en lit ni n'en écrit) |
 | `clce/` | les fichiers CLCE de 2013 chargés sans modification (ci-dessous) |
-| `reference/clce-framework/` | le C de `CLCE.framework`, reconstitué d'après le désassemblage i386 : référence de l'étape 3 (voir son README) |
+| `reference/clce-framework/` | le C de `CLCE.framework`, reconstitué d'après le désassemblage i386 : référence de `emul/score.lisp` (voir son README) |
 
 Les fichiers de `lisp/clce/` sont copiés sans modification. Les deux arbres de 2013 en ont des copies identiques, sauf pour `2-Player-Window.lisp` :
 
@@ -591,12 +620,15 @@ lisp/
   charge-animots.lisp     charge le code Lisp de 2013 sur l'émulation de MidiShare (LispWorks, SBCL)
   sbcl-charge.lisp        chargement et vérification sous SBCL (lancé par npm test)
   sbcl-midishare.lisp     tests unitaires de l'émulation de MidiShare (lancés par npm test)
+  sbcl-score.lisp         tests unitaires de l'émulation de CLCE.framework (lancés par npm test)
+  sbcl-banc.lisp          cas du banc de la phase 4 calculés sur l'émulation
   emul/                   émulation de MidiShare, de CLCE.framework et de la bibliothèque Player
   cales/sbcl.lisp         sous SBCL, les paquets mp et capi de LispWorks
   clce/                   fichiers CLCE de 2013 chargés sans modification
   reference/clce-framework/  C de CLCE.framework reconstitué d'après son binaire (référence)
 validation/
   compare.js              phase 4 : compare Lisp (SBCL) et JavaScript note à note (npm run check:lisp)
+  compare-emulation.js    compare le banc de la phase 4 et le Lisp d'origine sur l'émulation (lisp/)
   lisp/harness.lisp       banc SBCL : charge CLCE et Gerland d'origine, bouchons MidiShare, aléa commun
 transpiler/
   reader.js               lecteur Lisp qui garde commentaires et numéros de ligne
@@ -683,4 +715,5 @@ Le portage reproduit le comportement de 2013, y compris ces anomalies probables.
 - **Pitch-bend.** CLCE envoie un pitch-bend avant chaque note. Le port ne garde que ceux qui changent la valeur du canal, dans l'ordre du temps, ce qui a le même effet. Une note de vélocité 0 n'envoie pas le sien.
 - **Durée d'une partie.** C'est la fin de la dernière note (`score.end`), notes muettes comprises. Les notes en « long staccato » (`stac` de 3 à 8) peuvent résonner au-delà de la fin tirée, comme dans le Lisp. Le `msh-seq-all-duration` d'origine, qui fixait l'enchaînement, n'est pas dans les sources disponibles.
 - **Lecteur MidiShare de 2013 non émulé (décision du 25 novembre 2026).** Avant de jouer, `player` (`8Player.lisp`) ramenait les dates de 5 040 à 504 ticks par noire, avec un arrondi qui atteint 1 ms, et raccourcissait chaque note de 2 ticks à 504 par noire, soit environ 4 ms. Le portage joue la partition à 5 040 ticks par noire, avec la durée `floor(dur × stac) − 1` de CLCE. L'écart est inaudible. La phase 4 compare la partition écrite dans `*out*`, pas ce que le lecteur en jouait.
+- **Notes de plus de 65 535 ticks (séquence 12), constat du 2 décembre 2026.** Le champ `dur` d'une note MidiShare a 16 bits. La séquence 12 écrit des notes de 80 639 et 120 959 ticks, soit 16 et 24 noires, réduites modulo 65 536 à 15 103 et 55 423 ticks dans `*out*`. `player` relisait ces durées par `midi-get-field`, sans signe. En 2013, ces notes jouaient donc 3 et 11 noires environ. Le portage et le banc de la phase 4 les jouent en entier. L'émulation (`lisp/`) reproduit la troncature. La reproduire dans le portage serait une décision de restauration, qui n'est pas prise. Sur 20 graines, cela concerne 407 notes.
 - **`seq` en temps renversé.** À `ctime = etime`, `seq` rend NIL au lieu de l'erreur de `nth -1` du Lisp.

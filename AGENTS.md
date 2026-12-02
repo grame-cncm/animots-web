@@ -19,6 +19,8 @@ L'analyse et le plan complets sont hors du dépôt : `../Animots-Gerland-JS-anal
 | `npm run check:lisp` | compare au Lisp d'origine exécuté dans SBCL (sauté sans SBCL) |
 | `sbcl --script lisp/sbcl-charge.lisp` | charge le code Lisp de 2013 sur l'émulation de MidiShare (`lisp/`) et vérifie le résultat ; dans LispWorks, charger `lisp/charge-animots.lisp` depuis l'IDE |
 | `sbcl --script lisp/sbcl-midishare.lisp` | tests unitaires de l'émulation de MidiShare (`lisp/emul/midishare.lisp`) |
+| `sbcl --script lisp/sbcl-score.lisp` | tests unitaires de l'émulation de CLCE.framework (`lisp/emul/score.lisp`), repris de l'essai du C reconstitué |
+| `node validation/compare-emulation.js --seeds 20` | compare `*out*` calculé sur l'émulation (`lisp/`) au banc de la phase 4 (860 cas, 10 s) |
 | `node scripts/headless.js --simule --graine 2013 --duree 60` | joue l'installation sans MIDI ni son |
 | `node scripts/build-pages.js <dossier>` | construit le site GitHub Pages en local (toutes les versions figées) |
 | `make endurance` | vieillissement accéléré : 10 000 parties (450 h) à travers le lecteur, en quelques secondes |
@@ -70,5 +72,6 @@ Le 27 novembre 2026, la branche `rustysynth` avait d'abord été fusionnée dans
 - **node-web-audio-api** déclare `getOutputTimestamp`, mais lève « not yet implemented » : `audioTime` (`output/rustysynth.js`) retombe alors sur `currentTime`.
 - **Chrome** n'autorise pas un contexte audio sans geste de l'utilisateur (il faut l'option `--autoplay-policy=no-user-gesture-required` en kiosque). Sur un profil neuf, il demande l'autorisation MIDI, ce qui bloque `?demarrer` : d'où l'option `?sansmidi`.
 - **SBCL, `condition-wait` avec délai** : quand le délai expire, la fonction rend NIL **sans reprendre le verrou**. `attendre` (`lisp/emul/midishare.lisp`) le reprend alors.
+- **Durée d'une note MidiShare.** C'est un `unsigned short` dans le C (`MidiGetField`, pilote, Player), mais l'accesseur Lisp `dur` la lit signée, comme le `:short` de l'interface CFFI. Dans l'émulation, `midishare::duree-c` donne la lecture du C. La séquence 12 écrit des notes de plus de 65 535 ticks, réduites modulo 65 536 (README, « Écarts connus avec le Lisp »).
 - **Variables spéciales et processus.** Un `let` sur une variable spéciale ne vaut que dans le processus qui le fait. Le pilote de l'émulation (`midishare::*sortie*`) est appelé par le processus de l'horloge : il faut le poser par `setf`.
 - **Tests en temps réel.** Une minuterie peut être en retard de plusieurs dizaines de millisecondes quand les tests tournent en parallèle. On compare donc à une minuterie témoin plutôt qu'à un seuil fixe.

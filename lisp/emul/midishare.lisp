@@ -35,7 +35,7 @@
 
 (in-package :midishare)
 
-(declaim (ftype function assurer-horloge sortie-pilote))
+(declaim (ftype function assurer-horloge sortie-pilote duree-c))
 
 ;;; ------------------------------------------------------------------ outils de l'émulation
 
@@ -258,10 +258,15 @@ au lieu d'arrêter l'horloge : en 2013, une erreur Lisp dans un rappel C était 
 
 ;;; Une cellule TMidiEv : link, date (unsigned long), evType, refNum, port, chan (des octets),
 ;;; puis info, 4 octets que chaque type lit à sa façon (union C, petit-boutiste sur i386) :
-;;; pitch et vel aux octets 0 et 1, dur (short) aux octets 2 et 3, deux shorts pour les
+;;; pitch et vel aux octets 0 et 1, dur aux octets 2 et 3, deux shorts pour les
 ;;; paramètres 14 bits, un long pour le tempo. Les événements longs (sysex, textes) rangent
 ;;; leurs octets dans un vecteur extensible (EXT), à la place de la chaîne de cellules de
 ;;; MidiShare. Les événements privés et les tâches y rangent leurs 4 valeurs.
+;;;
+;;; La durée d'une note est un unsigned short dans le C de MidiShare (MidiShare.h, msEvents.c),
+;;; que MidiShare, son pilote et le Player lisent sans signe (0 à 65 535). L'interface CFFI de
+;;; 2013 la déclarait :short : l'accesseur Lisp dur la lit donc avec son signe (40 000 donne
+;;; -25 536). Les deux lectures portent sur les mêmes 16 bits.
 
 (deftype octet () '(unsigned-byte 8))
 
@@ -441,7 +446,7 @@ et InitGetFieldMth de msEvents.c)."
       0
       (let ((d (ev-info ev)) (ext (ev-ext ev)))
         (ecase (genre-champs (ev-type ev))
-          (:petit (if (<= 0 f 1) (aref d f) (info-16 ev 1)))
+          (:petit (if (<= 0 f 1) (aref d f) (duree-c ev)))
           (:p16 (if (<= 0 f 1) (info-16 ev f) 0))
           (:tempo (s32 (info-32 ev)))
           (:smpte (if (<= 0 f 5)
@@ -509,8 +514,13 @@ et InitGetFieldMth de msEvents.c)."
   (aref (ev-info e) 0) (setf (aref (ev-info e) 0) (octet v)))
 (accesseur vel "read or set the velocity of an event"
   (aref (ev-info e) 1) (setf (aref (ev-info e) 1) (octet v)))
-(accesseur dur "read or set the duration of an event (short C : lue avec son signe)"
+(accesseur dur "read or set the duration of an event (lue avec son signe, comme le :short de
+l'interface CFFI)"
   (info-16 e 1) (poser-info-16 e 1 v))
+
+(defun duree-c (e)
+  "La durée de la note E telle que la lit le C de MidiShare : unsigned short, 0 à 65 535."
+  (ldb (byte 16 0) (info-16 e 1)))
 
 ;;; Specific to other types of events
 
@@ -1256,7 +1266,7 @@ la même cellule devient un key-on de vélocité nulle, daté de date + dur, qu'
        (emettre p (+ #x90 c) d0 d1)
        (setf (ev-type ev) typeKeyOn
              (aref d 1) 0
-             (ev-date ev) (ldb (byte 32 0) (+ (ev-date ev) (info-16 ev 1))))
+             (ev-date ev) (ldb (byte 32 0) (+ (ev-date ev) (duree-c ev))))
        (MidiTask #'tache-note-off (ev-date ev) 0 ev nil nil))
       ((= type typeKeyOn) (emettre p (+ #x90 c) d0 d1))
       ((= type typeKeyOff) (emettre p (+ #x80 c) d0 d1))

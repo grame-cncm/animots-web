@@ -86,9 +86,9 @@ recueillant la sortie dans la variable SORTIE : liste de (date port octets…)."
   (let ((e (note* :pitch 300 :vel 127)))
     (and (= 44 (pitch e)) (= 127 (vel e)) (= 44 (MidiGetField e 0)) (= 127 (MidiGetField e 1)))))
 
-(verifier "note : durée sur 16 bits, lue avec son signe (40000 → -25536)"
+(verifier "note : durée sur 16 bits, signée pour l'accesseur dur (CFFI), sans signe pour GetField (C)"
   (let ((e (note* :dur 40000)))
-    (and (= -25536 (dur e)) (= -25536 (MidiGetField e 2))
+    (and (= -25536 (dur e)) (= 40000 (MidiGetField e 2))
          (progn (MidiSetField e 2 70000) (= 4464 (dur e))))))
 
 (verifier "note : GetField rend la durée pour tout index à partir de 2 (GetFSmallEv)"
@@ -331,13 +331,21 @@ recueillant la sortie dans la variable SORTIE : liste de (date port octets…)."
       (avancer-jusqua 2000)
       (equal (sortie) '((1000 1 #x91 60 100) (1250 1 #x91 60 0))))))
 
-(verifier "note de durée 40000 : la fin, datée date - 25536, part au tic suivant (comme en 2013)"
-  (avec-essai (:debut 100000)
+(verifier "note de durée 40000 : le pilote lit la durée sans signe (fin à date + 40000)"
+  (avec-essai ()
     (let ((a (MidiOpen "a")))
       (MidiConnect a 0 1)
-      (MidiSendAt a (note* :pitch 60 :dur 40000) 100000)
-      (avancer-jusqua 200000)
-      (equal (sortie) '((100001 0 #x90 60 100) (100002 0 #x90 60 0))))))
+      (MidiSendAt a (note* :pitch 60 :dur 40000) 1000)
+      (avancer-jusqua 100000)
+      (equal (sortie) '((1000 0 #x90 60 100) (41000 0 #x90 60 0))))))
+
+(verifier "note de durée 70000 : tronquée à 16 bits, elle finit à date + 4464"
+  (avec-essai ()
+    (let ((a (MidiOpen "a")))
+      (MidiConnect a 0 1)
+      (MidiSendAt a (note* :pitch 60 :dur 70000) 1000)
+      (avancer-jusqua 100000)
+      (equal (sortie) '((1000 0 #x90 60 100) (5464 0 #x90 60 0))))))
 
 (verifier "traduction en octets : contrôleur, programme, pitch-bend, sysex, NRPN"
   (avec-essai ()
