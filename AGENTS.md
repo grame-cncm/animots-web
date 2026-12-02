@@ -17,6 +17,7 @@ L'analyse et le plan complets sont hors du dépôt : `../Animots-Gerland-JS-anal
 | `make web`, puis `/ui/?sansmidi#sequences` | onglet Séquences : chaque séquence seule (partition, lecture simulée, banc des 36 séquences) |
 | `npm run transpile` | régénère les séquences depuis `source/` ; `--check` vérifie seulement |
 | `npm run check:lisp` | compare au Lisp d'origine exécuté dans SBCL (sauté sans SBCL) |
+| `sbcl --script lisp/sbcl-charge.lisp` | charge le code Lisp de 2013 sur l'émulation de MidiShare (`lisp/`) et vérifie le résultat ; dans LispWorks, charger `lisp/charge-animots.lisp` depuis l'IDE |
 | `node scripts/headless.js --simule --graine 2013 --duree 60` | joue l'installation sans MIDI ni son |
 | `node scripts/build-pages.js <dossier>` | construit le site GitHub Pages en local (toutes les versions figées) |
 | `make endurance` | vieillissement accéléré : 10 000 parties (450 h) à travers le lecteur, en quelques secondes |

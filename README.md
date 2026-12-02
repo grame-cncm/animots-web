@@ -24,8 +24,9 @@ Portage en JavaScript d'**Animots**, l'installation sonore du Parc de Gerland (2
 | 5 | Lecteur Web MIDI et interface | **fait** ; essayé en sortie simulée, pas encore avec Kontakt |
 | 6 | Exploitation continue : exécuteur Node headless, launchd, chien de garde | **exécuteur fait** ; essais accélérés faits (450 h de parties, 12 h de son, voir « Robustesse ») ; essai réel de 72 h et essai avec Kontakt à faire |
 | — | Échantillonneur intégré (RustySynth), à la place de Kontakt | **prototype** : page et exécuteur, SoundFont du multi ; 299 échantillons du multi introuvables, pas encore essayé sur une carte 16 voies |
+| — | Code Lisp d'origine sur une émulation de MidiShare (`lisp/`), dans LispWorks, sortie CoreMIDI | **étape 1 faite** : tout CLCE, Prorythme et Gerland se charge (vérifié sous SBCL) ; événements, partition, lecteur et sortie CoreMIDI à écrire |
 
-La suite compte 273 tests (`npm test`).
+La suite compte 275 tests (`npm test`).
 
 ## Lancer les tests
 
@@ -103,6 +104,60 @@ Les fichiers compilés de l'installation datent du 28 mars 2013. Pour chaque fic
 | 7Rythmes.lisp | 9 octobre 2011 | idem, `7Rythmes.lisp~` |
 
 Les versions plus récentes (2015, 2017), d'où le portage était parti, n'en diffèrent que par des ajouts inutilisés par Gerland (`ggnot`, `gmod`, `vrai-dur`) et par une réécriture équivalente (`p-abs` au lieu de `midi-move`).
+
+## Le code Lisp d'origine sur une émulation de MidiShare (`lisp/`)
+
+Une seconde voie, décidée le 2 décembre 2026 : faire jouer Animots par le code Lisp de 2013 lui-même, dans **LispWorks Personal 8.1**, sans aucune partie native. MidiShare, le framework C de la partition (`CLCE.framework`) et la bibliothèque Player sont remplacés par une émulation en Lisp, qui garde les noms de leurs fonctions C. Tous les fichiers Lisp de CLCE qui les appellent se chargent donc sans modification. La sortie MIDI passera par CoreMIDI, appelé par la FLI de LispWorks. L'analyse et le plan sont hors du dépôt (`analyse-clce-lisp-sans-natif.md`, à côté du plan du portage).
+
+**État : étape 1 sur 7.** Tout se charge. Applications MidiShare, filtres, connexions et horloge sont émulés. Les événements, la partition (fonctions `S…`), le lecteur et la sortie CoreMIDI sont encore des bouchons : un appel signale une erreur qui nomme la fonction et l'étape du plan qui l'écrira.
+
+**Charger dans LispWorks.** L'édition Personal n'a pas de fichier d'initialisation. À chaque session, charger `lisp/charge-animots.lisp` depuis l'IDE (menu File > Load…, ou `(load "…/lisp/charge-animots.lisp")` dans le Listener). Le code est chargé dans le paquet `ANIMOTS`, qui tient lieu de `CL-USER`.
+
+**Vérifier sous SBCL** (aussi lancé par `npm test`, sauté sans SBCL) :
+
+```bash
+sbcl --script lisp/sbcl-charge.lisp
+```
+
+Le script charge tout, puis vérifie que l'application « clce » est ouverte et connectée, que `*out*` existe, et que Prorythme, Gerland et le lecteur de 2013 sont chargés.
+
+### Fichiers
+
+| Fichier | Rôle |
+|---|---|
+| `charge-animots.lisp` | chargement, commun à LispWorks et SBCL : ordre des fichiers, ISO-8859-1, fins de ligne d'origine (CR ou LF) |
+| `sbcl-charge.lisp` | chargement et vérification sous SBCL |
+| `cales/sbcl.lisp` | sous SBCL, ce que LispWorks fournit : `mp` (processus, minuteries) et `capi` (fenêtres, sans effet) |
+| `emul/paquets.lisp` | paquets `MIDISHARE` (exports d'origine) et `ANIMOTS` ; `quit` et `lisp-image-name` de LispWorks |
+| `emul/midishare.lisp` | à la place de `0-MidiShare-CFFI.lisp` : noyau MidiShare |
+| `emul/midi-appl-interface.lisp` | à la place de `2-Midi-Appl-Interface.lisp` : texte d'origine, rappels C devenus fonctions Lisp |
+| `emul/score.lisp` | à la place de `4-Midi-Score-Interface.lisp` : fonctions `S…` de `CLCE.framework` |
+| `emul/player.lisp` | à la place de `0-Player.lisp` : bibliothèque Player |
+| `emul/midifile.lisp` | à la place de `0-MidiFile-Interface.lisp` : fichiers MIDI, hors du plan (Gerland n'en lit ni n'en écrit) |
+| `clce/` | les fichiers CLCE de 2013 chargés sans modification (ci-dessous) |
+| `reference/clce-framework/` | à venir : le C de `CLCE.framework`, reconstitué d'après le désassemblage i386 |
+
+Les fichiers de `lisp/clce/` sont copiés sans modification. Les deux arbres de 2013 en ont des copies identiques, sauf pour `2-Player-Window.lisp` :
+
+| Fichier | Version | Provenance |
+|---|---|---|
+| 1-Clos-extension.lisp, 2-Case-of.lisp, 3-Tuples.lisp | 2009-2010 | `Tools/2-Libraries/` |
+| 2-MidiShare-Extension.lisp, 3-MidiShare-Predicat.lisp | 21 septembre 2010, 18 juin 2009 | `Tools/3-Music/1-MidiShare/` |
+| 1-Midi-Actor.lisp, 3-Midi-Appl.lisp, 5-Midi-Score.lisp | 2009, 2009, 11 octobre 2011 | `Tools/3-Music/2-CLCE/` |
+| 2-Player-Window.lisp | 26 août 2011 | `CLCE/Tools/3-Music/3-XTD-CLCE/1-MidiFilePlayer/` (celle de `LispMidi-move/` date de 2015) |
+| 5-Sessions.lisp | 21 septembre 2010 | `Tools/3-Music/3-XTD-CLCE/` : déclare `*session-mf-player*`, la variable du lecteur |
+| 8Player.lisp | 21 septembre 2010 | `LispMidi-move/Tools/4-Prorythme/` |
+
+Prorythme et Gerland sont lus directement dans `source/`, comme pour le portage.
+
+### Ce qui manque dans le code de 2013
+
+Une fois tout chargé, quelques fonctions restent indéfinies. Elles l'étaient déjà en 2013, ou elles venaient de fichiers que Gerland n'utilise pas :
+
+- `msh-seq-all-duration` et `msh-seq-duration`, appelées par Gerland (`play-sequence`, `start-sequence`) : perdues. Les réécrire est une décision de restauration, à prendre à l'étape 4.
+- `%null-ptr-p` (`1MidiShare-Tempi.lisp`) : un nom de MCL, remplacé ailleurs par `nullptrp` en 2001. Les conversions de tempo qui l'appellent ne pouvaient pas fonctionner, et Gerland ne les appelle pas.
+- `midi-load`, `midi-save`, `est-nolet?`, `eval-dur-rythme` : fichiers non chargés, inutilisés par Gerland.
+- Dans `place-all-note-off` (Gerland), `ctrl-change` reçoit `:val` au lieu de `:value` : la fonction aurait échoué en 2013. Gerland ne l'appelle pas.
 
 ## Jouer l'installation vers Kontakt 8
 
@@ -502,6 +557,12 @@ piece/gerland/
 source/
   Gerland2013-4.lsp       source Lisp d'origine (ISO-8859-1, fins de ligne CR), non modifié
   clce/                   sources CLCE de 2013 utilisées par Gerland, non modifiées
+lisp/
+  charge-animots.lisp     charge le code Lisp de 2013 sur l'émulation de MidiShare (LispWorks, SBCL)
+  sbcl-charge.lisp        chargement et vérification sous SBCL (lancé par npm test)
+  emul/                   émulation de MidiShare, de CLCE.framework et de la bibliothèque Player
+  cales/sbcl.lisp         sous SBCL, les paquets mp et capi de LispWorks
+  clce/                   fichiers CLCE de 2013 chargés sans modification
 validation/
   compare.js              phase 4 : compare Lisp (SBCL) et JavaScript note à note (npm run check:lisp)
   lisp/harness.lisp       banc SBCL : charge CLCE et Gerland d'origine, bouchons MidiShare, aléa commun

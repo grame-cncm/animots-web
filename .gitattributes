@@ -1,0 +1,5 @@
+# Fichiers CLCE de 2013 copiés sans modification, en ISO-8859-1 : git les garde en UTF-8 et
+# les rend en ISO-8859-1 dans le dossier de travail, octet pour octet. Sans cela, le diff d'un
+# commit qui les touche n'est pas de l'UTF-8, et GitX (entre autres) lit alors tout le commit,
+# message compris, en Latin-1.
+lisp/clce/*.lisp working-tree-encoding=ISO-8859-1
