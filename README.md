@@ -260,7 +260,7 @@ Le chargement n'ouvre pas le pilote : sans `coremidi-open`, rien ne sort.
 | `clce/` | les fichiers CLCE de 2013 chargés sans modification (ci-dessous) |
 | `reference/clce-framework/` | le C de `CLCE.framework`, reconstitué d'après le désassemblage i386 : référence de `emul/score.lisp` (voir son README) |
 
-Les fichiers de `lisp/clce/` sont copiés sans modification. Les deux arbres de 2013 en ont des copies identiques, sauf pour `2-Player-Window.lisp` :
+Les fichiers de `lisp/clce/` sont copiés sans modification. Ils sont en ISO-8859-1 : `.gitattributes` les fait stocker en UTF-8 par git et rendre tels quels dans le dossier de travail, pour que les diffs restent lisibles. Les deux arbres de 2013 en ont des copies identiques, sauf pour `2-Player-Window.lisp` :
 
 | Fichier | Version | Provenance |
 |---|---|---|
