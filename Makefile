@@ -17,7 +17,7 @@ CHROME ?= /Applications/Google Chrome.app
 PROFIL ?= $(HOME)/Library/Application Support/Animots/Chrome-web-auto
 
 .DEFAULT_GOAL := help
-.PHONY: help echantillonneur muet web web-auto rustysynth endurance endurance-audio essai-long rapport
+.PHONY: help echantillonneur muet web web-auto rustysynth endurance endurance-lisp endurance-audio essai-long rapport
 
 help: ## Affiche cette aide
 	@echo "Cibles :"
@@ -58,6 +58,9 @@ rustysynth: ## Reconstruit le module WebAssembly depuis le sous-module vendor/ru
 
 endurance: ## Vieillissement accéléré : GRAINES × PARTIES parties à travers le lecteur (≈ 450 h par défaut, en secondes)
 	node --expose-gc scripts/endurance.js --graines $(GRAINES) --parties $(PARTIES)
+
+endurance-lisp: ## Endurance du code Lisp de 2013 sous SBCL : GRAINES × PARTIES parties en horloge simulée (≈ 450 h en 2 min)
+	sbcl --script lisp/sbcl-endurance.lisp --graines $(GRAINES) --parties $(PARTIES)
 
 endurance-audio: ## Endurance audio accélérée : HEURES heures rendues par RustySynth sans carte son (≈ 160 fois le temps réel)
 	node scripts/endurance-audio.js --sf2 $(SF2) --heures $(HEURES) --graine $(GRAINE)

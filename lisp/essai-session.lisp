@@ -8,8 +8,8 @@
 ;;;; Gerland enchaîne alors ses parties de lui-même, par ses minuteries.
 ;;;;
 ;;;; Le journal (out/essai-AAAAMMJJ-HHMMSS.log) reçoit une ligne par période : temps écoulé,
-;;;; parties jouées, tas, retard de l'horloge MidiShare, erreurs attrapées, messages MIDI, notes
-;;;; tenues. Les lignes « ATTENTION » du noyau MidiShare y sont aussi écrites. arreter-essai
+;;;; parties jouées, tas, retard de l'horloge MidiShare, erreurs attrapées, partitions refusées
+;;;; par le lecteur, messages MIDI, notes tenues. Les lignes « ATTENTION » du noyau MidiShare y sont aussi écrites. arreter-essai
 ;;;; arrête Gerland et écrit le bilan.
 
 (in-package :animots)
@@ -29,6 +29,13 @@ d'abord. La mesure du démarrage n'y est pas : elle compte encore les déchets d
 (defvar *essai-notes* (make-hash-table :test #'equal)
   "Notes tenues : (port canal hauteur) → nombre de key-on sans key-off.")
 (defvar *essai-pilote* nil "Pilote réel derrière le compteur, ou NIL (sortie muette).")
+(defvar *essai-refus-initial* 0 "midishare::*refused-scores* au début de l'essai.")
+
+(defun partitions-refusees ()
+  "Partitions refusées par le lecteur depuis le début de l'essai. Chacune donne un silence de la
+durée de la partie précédente : la minuterie de next-sequence a expiré avant que le lecteur
+s'arrête (midishare::*refused-scores*)."
+  (- midishare::*refused-scores* *essai-refus-initial*))
 
 ;;; ------------------------------------------------------------------ outils
 
@@ -88,11 +95,11 @@ d'abord. La mesure du démarrage n'y est pas : elle compte encore les déchets d
     (let ((ecoule (- (get-universal-time) *essai-debut*))
           (tas (heap-bytes)))
       (push (cons ecoule tas) *essai-tas*)
-      (ecrire-journal "~A  +~A  parties ~D  tas ~A~@[ (génération 2 : ~A)~]  retard max ~D ms (tics > 2 ms : ~D sur ~D)  erreurs ~D  messages ~D  notes tenues ~D"
+      (ecrire-journal "~A  +~A  parties ~D  tas ~A~@[ (génération 2 : ~A)~]  retard max ~D ms (tics > 2 ms : ~D sur ~D)  erreurs ~D  refus ~D  messages ~D  notes tenues ~D"
                       (horodatage) (duree-hms ecoule) *log-session-num* (mo tas)
                       (let ((g2 (old-generation-bytes))) (and g2 (mo g2)))
                       retard en-retard tics
-                      midishare::*errors* *essai-messages* (notes-tenues)))))
+                      midishare::*errors* (partitions-refusees) *essai-messages* (notes-tenues)))))
 
 (defun rapport-essai-protege ()
   "Le rapport, sans qu'une erreur arrête la minuterie."
@@ -114,6 +121,7 @@ CHEMIN : journal, par défaut out/essai-AAAAMMJJ-HHMMSS.log. LANCER : appeler re
   (setf *essai-debut* (get-universal-time)
         *essai-tas* '() *essai-retard-max* 0 *essai-tics* 0 *essai-tics-en-retard* 0
         *essai-messages* 0
+        *essai-refus-initial* midishare::*refused-scores*
         *essai-chemin* (or chemin (merge-pathnames (format nil "essai-~A.log" (horodatage *essai-debut* nil))
                                                    (truename (ensure-directories-exist *session-directory*)))))
   (clrhash *essai-notes*)
@@ -165,7 +173,8 @@ CHEMIN : journal, par défaut out/essai-AAAAMMJJ-HHMMSS.log. LANCER : appeler re
           :tas-min-debut (reduce #'min (subseq octets 0 tiers))
           :tas-min-fin (reduce #'min (last octets tiers))
           :retard-max *essai-retard-max* :tics *essai-tics* :tics-en-retard *essai-tics-en-retard*
-          :erreurs midishare::*errors* :messages *essai-messages* :notes-tenues (notes-tenues))))
+          :erreurs midishare::*errors* :refus (partitions-refusees)
+          :messages *essai-messages* :notes-tenues (notes-tenues))))
 
 (defun arreter-essai ()
   "Arrête Gerland (comme le bouton Stop), écrit le dernier rapport et le bilan, ferme le journal
@@ -175,14 +184,16 @@ et la sortie. Rend le bilan."
   (sleep 0.5)                           ; key-off de StopPlayer (ChaseOff)
   (rapport-essai-protege)
   (let ((b (bilan-essai)))
-    (ecrire-journal "~A  bilan : ~A, ~D partie~:P ; tas de ~A à ~A (min ~A, max ~A ; minimum du premier tiers ~A, du dernier ~A) ; retard max ~D ms, ~D tics sur ~D à plus de 2 ms ; erreurs ~D ; messages ~D ; notes tenues ~D"
+    (ecrire-journal "~A  bilan : ~A, ~D partie~:P ; tas de ~A à ~A (min ~A, max ~A ; minimum du premier tiers ~A, du dernier ~A) ; retard max ~D ms, ~D tics sur ~D à plus de 2 ms ; erreurs ~D ; partitions refusées ~D ; messages ~D ; notes tenues ~D"
                     (horodatage) (duree-hms (getf b :duree)) (getf b :parties)
                     (mo (getf b :tas-debut)) (mo (getf b :tas-fin)) (mo (getf b :tas-min)) (mo (getf b :tas-max))
                     (mo (getf b :tas-min-debut)) (mo (getf b :tas-min-fin))
                     (getf b :retard-max) (getf b :tics-en-retard) (getf b :tics)
-                    (getf b :erreurs) (getf b :messages) (getf b :notes-tenues))
+                    (getf b :erreurs) (getf b :refus) (getf b :messages) (getf b :notes-tenues))
     (when (plusp (getf b :erreurs))
       (ecrire-journal ";; ATTENTION essai : ~D erreur(s) attrapée(s) par MidiShare émulé" (getf b :erreurs)))
+    (when (plusp (getf b :refus))
+      (ecrire-journal ";; ATTENTION essai : ~D partition(s) refusée(s) par le lecteur, autant de silences de la durée de la partie précédente" (getf b :refus)))
     (when (plusp (getf b :notes-tenues))
       (ecrire-journal ";; ATTENTION essai : ~D note(s) tenue(s) après l'arrêt" (getf b :notes-tenues)))
     (setf midishare::*output* nil

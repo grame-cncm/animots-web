@@ -24,9 +24,9 @@ Portage en JavaScript d'**Animots**, l'installation sonore du Parc de Gerland (2
 | 5 | Lecteur Web MIDI et interface | **fait** ; essayé en sortie simulée, pas encore avec Kontakt |
 | 6 | Exploitation continue : exécuteur Node headless, launchd, chien de garde | **exécuteur fait** ; essais accélérés faits (450 h de parties, 12 h de son, voir « Robustesse ») ; essai réel de 72 h et essai avec Kontakt à faire |
 | — | Échantillonneur intégré (RustySynth), à la place de Kontakt | **prototype** : page et exécuteur, SoundFont du multi ; 299 échantillons du multi introuvables, pas encore essayé sur une carte 16 voies |
-| — | Code Lisp d'origine sur une émulation de MidiShare (`lisp/`), dans LispWorks, sortie CoreMIDI | **étapes 1 à 5 faites, étape 6 en cours** : tout CLCE, Prorythme et Gerland se charge ; noyau MidiShare, partition (`CLCE.framework`) et lecteur émulés ; sur 860 cas, `*out*` est identique au banc de la phase 4 ; pilote CoreMIDI essayé sous SBCL ; session répétée sous SBCL ; essai dans LispWorks à faire (`lisp/lance-gerland.lisp`) |
+| — | Code Lisp d'origine sur une émulation de MidiShare (`lisp/`), dans LispWorks, sortie CoreMIDI | **étapes 1 à 5 et 7 faites, étape 6 en cours** : tout CLCE, Prorythme et Gerland se charge ; noyau MidiShare, partition (`CLCE.framework`) et lecteur émulés ; sur 860 cas, `*out*` est identique au banc de la phase 4 ; pilote CoreMIDI essayé sous SBCL ; session répétée sous SBCL ; Gerland joue dans LispWorks (`lisp/lance-gerland.lisp`) ; endurance accélérée de 10 000 parties sans problème ; marge de 50 ms en fin de partie (« Endurance accélérée ») |
 
-La suite compte 282 tests (`npm test`).
+La suite compte 284 tests (`npm test`).
 
 ## Lancer les tests
 
@@ -51,7 +51,7 @@ npm test
 | `make web-auto` | serveur local, puis Chrome (profil dédié, autoplay permis) qui charge le SoundFont et démarre seul l'installation |
 | `make echantillonneur` | exécuteur headless par l'échantillonneur intégré, sur la sortie audio par défaut |
 | `make muet` | la même chose, sans son |
-| `make endurance`, `make endurance-audio` | essais accélérés (voir « Robustesse ») |
+| `make endurance`, `make endurance-lisp`, `make endurance-audio` | essais accélérés (voir « Robustesse ») |
 | `make essai-long`, `make rapport` | essai réel de longue durée et son bilan |
 | `make rustysynth` | reconstruit le module WebAssembly depuis le sous-module `vendor/rustysynth`, puis recopie le `.wasm`, le worklet et la licence dans `output/rustysynth/` |
 
@@ -109,7 +109,7 @@ Les versions plus récentes (2015, 2017), d'où le portage était parti, n'en di
 
 Une seconde voie, décidée le 2 décembre 2026 : faire jouer Animots par le code Lisp de 2013 lui-même, dans **LispWorks Personal 8.1**, sans aucune partie native. MidiShare, le framework C de la partition (`CLCE.framework`) et la bibliothèque Player sont remplacés par une émulation en Lisp, qui garde les noms de leurs fonctions C. Tous les fichiers Lisp de CLCE qui les appellent se chargent donc sans modification. La sortie MIDI passera par CoreMIDI, appelé par la FLI de LispWorks. L'analyse et le plan sont hors du dépôt (`analyse-clce-lisp-sans-natif.md`, à côté du plan du portage).
 
-**État : étape 6 sur 7, en cours.** Tout se charge. Le noyau MidiShare, la partition de `CLCE.framework` (fonctions `S…`) et la bibliothèque Player sont émulés (sections suivantes). Gerland calcule ses partitions sur cette émulation, à l'identique du banc de la phase 4, et `player1` les joue. Le pilote CoreMIDI envoie la sortie sur deux sources virtuelles ou sur deux bus IAC. Il a été essayé pour de vrai sous SBCL. Une session complète, lancée comme par l'image de 2013, a été répétée sous SBCL en temps réel ; l'essai dans LispWorks et l'écoute dans Kontakt restent à faire (« Essais d'une session »). Les fonctions encore en bouchon signalent une erreur qui les nomme.
+**État : étapes 1 à 5 et 7 faites, étape 6 en cours.** Tout se charge. Le noyau MidiShare, la partition de `CLCE.framework` (fonctions `S…`) et la bibliothèque Player sont émulés (sections suivantes). Gerland calcule ses partitions sur cette émulation, à l'identique du banc de la phase 4, et `player1` les joue. Le pilote CoreMIDI envoie la sortie sur deux sources virtuelles ou sur deux bus IAC. Il a été essayé pour de vrai sous SBCL. Une session complète, lancée comme par l'image de 2013, a été répétée sous SBCL en temps réel, puis jouée dans LispWorks ; la session longue et l'écoute dans Kontakt restent à faire (« Essais d'une session »). L'endurance accélérée a fait jouer 10 000 parties en horloge simulée, sans problème. Elle a mis au jour une course entre la fin du lecteur et la partie suivante, que la marge de `msh-seq-all-duration` supprime (« Endurance accélérée »). Les fonctions encore en bouchon signalent une erreur qui les nomme.
 
 **Charger dans LispWorks.** L'édition Personal n'a pas de fichier d'initialisation. À chaque session, charger `lisp/charge-animots.lisp` depuis l'IDE (menu File > Load…, ou `(load "…/lisp/charge-animots.lisp")` dans le Listener). Pour jouer Gerland, charger plutôt `lisp/lance-gerland.lisp` (« Essais d'une session »). Le code est chargé dans le paquet `ANIMOTS`, qui tient lieu de `CL-USER`.
 
@@ -132,6 +132,7 @@ node validation/coremidi-essai.js --avance 30 --charge
 - `sbcl-player.lisp` lance ceux de la bibliothèque Player, puis fait jouer 16 parties de Gerland par `player1`, en horloge simulée.
 - `coremidi-essai.js` essaie le pilote CoreMIDI pour de vrai, sans son (macOS, avec `@julusian/midi`). `npm test` en lance deux essais courts.
 - `sbcl-session.lisp` répète une session de Gerland en temps réel, sans sortie (« Essais d'une session »). `npm test` en lance une de 9 s.
+- `sbcl-endurance.lisp` fait jouer des milliers de parties en horloge simulée (« Endurance accélérée »). `npm test` en lance 120, puis trois pannes simulées.
 - `compare-emulation.js` compare la partition `*out*` calculée sur l'émulation à celle du banc de la phase 4. `npm test` n'en lance qu'une graine, en 2 s ; les 20 graines prennent 10 s.
 
 ### L'émulation de MidiShare
@@ -155,7 +156,7 @@ node validation/coremidi-essai.js --avance 30 --charge
 - **Tâches** (`msTasks.c`). `MidiTask` et `MidiCall` sont appelées par l'horloge, avec `(date refnum a1 a2 a3)`, et `MidiGetTime` y vaut la date du tic. `MidiDTask` dépose la tâche dans la file de l'application, qui l'exécute par `MidiExec1DTask`. Une tâche oubliée devient `typeDead`.
 - **Horloge.**
   - Par défaut, elle est réelle : un processus « horloge MidiShare » attend la prochaine date.
-  - `(midishare::simulated-clock)` arrête le temps. Il n'avance plus que par `(midishare::advance-to date)`, qui traite tous les tics dans le processus appelant. Les tests en ont besoin, et l'endurance accélérée de l'étape 7 en aura besoin.
+  - `(midishare::simulated-clock)` arrête le temps. Il n'avance plus que par `(midishare::advance-to date)`, qui traite tous les tics dans le processus appelant. Les tests et l'endurance accélérée (`sbcl-endurance.lisp`) s'en servent.
   - Les dates restent sur 32 bits, soit 49,7 jours.
 - **Sortie** (`EventToMidiStream.c`, `msMidiInOut.c`). Ce que reçoit MidiShare (numéro 0) est traduit en octets MIDI et remis à la fonction `midishare::*output*`, de `(date port octets)`. Sans elle, rien ne sort. Une note part en key-on, puis en key-on de vélocité nulle après sa durée. Les messages sont complets (pas de statut courant), et les octets de données ne sont pas masqués à 7 bits. Il faut poser `*output*` par `setf` : une liaison par `let` ne serait pas vue du processus de l'horloge. Le pilote CoreMIDI de l'étape 5 s'y branchera.
 - **Erreurs.** Une erreur dans une tâche, une alarme ou le pilote est attrapée et comptée (`midishare::*errors*`). Elle est signalée par une ligne « ATTENTION », et l'horloge continue.
@@ -197,10 +198,10 @@ node validation/coremidi-essai.js --avance 30 --charge
 - **Non émulé.** L'enregistrement, les boucles, la synchronisation externe et le SMPTE, `SetTempoPlayer`, le pas à pas, les pistes séparées et les fichiers MIDI restent des bouchons. Gerland n'en appelle aucun.
 
 **Restauration de `msh-seq-all-duration` et `msh-seq-duration`** (décision de l'utilisateur, 2 décembre 2026). Gerland les appelle, mais leur source est perdue. `emul/restorations.lisp` les réécrit d'après leur usage :
-- `msh-seq-all-duration` rend la fin de la partition du lecteur (`GetEndScorePlayer`), en millisecondes : le dernier key-off, plus les 10 ticks de `typeScoreEnd`. `start-sequence` prévoit la partie suivante après cette durée. Une valeur plus courte ferait arriver la partie suivante pendant le jeu : `SetAllTrackPlayer` la refuserait, et `StartPlayer` rejouerait l'ancienne.
+- `msh-seq-all-duration` rend la fin de la partition du lecteur (`GetEndScorePlayer`), en millisecondes : le dernier key-off, plus les 10 ticks de `typeScoreEnd`, plus une marge de 50 ms (`*end-margin*`, décision de l'utilisateur, 3 décembre 2026). `start-sequence` prévoit la partie suivante après cette durée. La marge laisse au lecteur le temps de s'arrêter : sans elle, la partie suivante pouvait être refusée et devenir un silence (« Endurance accélérée », course de fin de partie).
 - `msh-seq-duration` rend la date courante du lecteur (`GetStatePlayer`), que `print-sequence` affiche chaque seconde.
 
-Au tempo 60 de Gerland, `player1` joue à 504 ticks par noire. Une partie dure donc la fin de `*out*` (5 040 ticks par noire), plus 10 à 30 ms.
+Au tempo 60 de Gerland, `player1` joue à 504 ticks par noire. Une partie dure donc la fin de `*out*` (5 040 ticks par noire), plus 60 à 80 ms.
 
 **Validation.** `sbcl-player.lisp` vérifie les dates en millisecondes, la fin de partition, le refus pendant le jeu, l'arrêt sur `typeScoreEnd`, `ChaseOff`, la pause et la reprise, la piste muette et la durée lue sans signe. Il fait ensuite calculer à Gerland 16 parties, que `player1` joue l'une après l'autre. Chaque partie doit s'arrêter seule à `msh-seq-all-duration`, chaque key-on doit avoir son key-off, et aucune erreur ne doit être attrapée.
 
@@ -257,9 +258,9 @@ Le bouton Arrèter de Gerland arrête la musique, mais sans bilan. L'édition Pe
 - le temps écoulé et le nombre de parties jouées ;
 - le tas (dans LispWorks, avec la génération 2, où une fuite se voit d'abord) ;
 - le retard de l'horloge MidiShare : le plus grand retard d'un tic sur la période, et le nombre de tics traités à plus de 2 ms de leur date ;
-- les erreurs attrapées par MidiShare émulé, les messages MIDI envoyés et les notes tenues.
+- les erreurs attrapées par MidiShare émulé, les partitions refusées par le lecteur (`refus`, « Endurance accélérée »), les messages MIDI envoyés et les notes tenues.
 
-Les lignes « ATTENTION » du noyau y sont aussi écrites. Le bilan final donne l'évolution du tas : le minimum du premier tiers de l'essai et celui du dernier tiers, qui suivent le tas vivant. Une erreur attrapée, ou une note encore tenue après l'arrêt, ajoute une ligne « ATTENTION ». Le journal de Gerland lui-même, une entrée par partie, s'écrit dans `out/animots-session` : le dossier `/Documents/PAJ/` de 2013 ne peut plus être créé à la racine du disque (`emul/environment.lisp`).
+Les lignes « ATTENTION » du noyau y sont aussi écrites. Le bilan final donne l'évolution du tas : le minimum du premier tiers de l'essai et celui du dernier tiers, qui suivent le tas vivant. Une erreur attrapée, une partition refusée, ou une note encore tenue après l'arrêt, ajoute une ligne « ATTENTION ». Le journal de Gerland lui-même, une entrée par partie, s'écrit dans `out/animots-session` : le dossier `/Documents/PAJ/` de 2013 ne peut plus être créé à la racine du disque (`emul/environment.lisp`).
 
 **Répétition sous SBCL**, en temps réel et sans aucune sortie (le pilote compte les messages et suit les notes tenues) :
 
@@ -280,6 +281,41 @@ Une fois compilé, Gerland enchaîne ses parties. Les deux premières minutes : 
 
 **Répétition sous SBCL** (2 décembre 2026, graine 2013, une heure) : 24 parties, 37 269 messages, aucune erreur ni ligne « ATTENTION », aucune note tenue à l'arrêt. Le tas oscille entre 52 et 102 Mo au gré du ramasse-miettes, et son minimum ne bouge pas : 52,5 Mo sur le premier tiers, 52,6 Mo sur le dernier. L'horloge a traité 10 tics sur 29 752 à plus de 2 ms de leur date (9 ms au plus), tous pendant quatre courtes fenêtres où d'autres essais SBCL tournaient sur la même machine.
 
+### Endurance accélérée (étape 7)
+
+Dans LispWorks Personal, une session dure 5 heures au plus. L'endurance accélérée vérifie sous SBCL ce que des semaines d'installation demandent, en quelques minutes :
+
+```bash
+make endurance-lisp
+sbcl --script lisp/sbcl-endurance.lisp --graines 50 --parties 200 --retard 0
+```
+
+`lisp/sbcl-endurance.lisp` fait tourner la chaîne de la session réelle : `restart-function`, puis `start-sequence` (calcul de la partie dans `ignore-errors`, `player1`), `next-sequence` et sa minuterie, le lecteur émulé, la minuterie de la fenêtre du lecteur (`update-pos`, toutes les 0,5 s) et celle de `print-sequence` (chaque seconde). Le code de 2013 n'est pas modifié ; seul le temps change. L'horloge de MidiShare est simulée, et les minuteries de `mp` sont remplacées par des minuteries datées sur cette horloge. Le script saute d'une échéance à la suivante : `advance-to` traite les événements de MidiShare jusque-là, puis la minuterie est déclenchée. Pour chaque graine, `*random-state*` est semé et un générateur de parties neuf est créé ; à la fin, Gerland est arrêté comme par le bouton Arrèter. Le tas est mesuré après un ramasse-miettes complet toutes les 250 parties. Rien ne sort : le pilote vérifie l'ordre des messages et suit les notes tenues.
+
+Une ligne « ATTENTION » et le code de sortie 1 signalent :
+
+- un arrêt de la chaîne (plus de minuterie pour la partie suivante) ;
+- une boucle à vide (plus de 100 parties de suite de moins de 100 ms) ;
+- une partie qui ne commence pas à la fin de la précédente, ou pendant que le lecteur joue encore ;
+- une erreur, dans le calcul d'une partie, dans MidiShare émulé ou dans une minuterie ;
+- un message daté avant le précédent ;
+- des notes tenues entre deux parties ou après l'arrêt ;
+- un tas vivant qui grandit de plus de 10 % et de 2 Mo, entre le premier et le dernier tiers des mesures.
+
+`--retard` retarde chaque minuterie de quelques millisecondes sur sa date ; 0, le défaut, est le cas le plus défavorable. `--panne arret`, `--panne vide` et `--panne notes` rendent la chaîne fautive, pour vérifier l'outil, et `--marge 0` retire la marge de fin de partie : il trouve chaque fois le problème. `npm test` lance 120 parties, puis ces vérifications.
+
+**Résultat du 3 décembre 2026** (50 graines de 200 parties, minuteries sans retard, marge de 50 ms) : 10 000 parties, 448,7 h d'installation (18,7 jours), calculées en 2 min (13 000 fois le temps réel). Aucun problème : aucun arrêt ni trou, aucune partition refusée, aucune erreur, 14 091 619 messages dans l'ordre, 94 notes tenues au plus et aucune entre deux parties. Les parties durent de 70 ms à 600 s. 85 sont vides : sans note, elles durent 70 ms, les 10 ticks de `typeScoreEnd` et la marge (les parties vides du portage durent 0 s) ; il n'y en a jamais deux de suite. Calcul et lancement d'une partie : 1,2 ms en moyenne, 34 ms au plus. Le tas vivant ne grandit pas : 41,1 Mo au minimum sur le premier tiers des mesures, 41,2 Mo sur le dernier. À la fin, la file de MidiShare est vide, et les applications ouvertes sont les trois du début (MidiShare, `clce`, le lecteur).
+
+**Course de fin de partie, et sa marge.** Le lecteur envoie l'événement `typeScoreEnd` à la date de fin de la partition. MidiShare le lui rend au tic suivant : une date déjà atteinte part au tic suivant (`msSorter.c`). Le lecteur ne s'arrête donc qu'une milliseconde après la fin de sa partition, et plus tard encore quand l'horloge est en retard. Avec la `msh-seq-all-duration` restaurée le 2 décembre (la fin de la partition, sans marge), la minuterie de `next-sequence` pouvait expirer avant. Dans ce cas :
+
+1. `SetAllTrackPlayer` refuse la nouvelle partition, puisque le lecteur joue encore (`TPlayer::SetAllTrack`) ;
+2. `StartPlayer` relance l'ancienne ;
+3. le `typeScoreEnd` en retard l'arrête aussitôt (`TEventReceiver::ReceiveStop` arrête sans condition).
+
+La partie était alors un silence de la durée de la précédente. C'est le comportement du C++ du Player 2.14, reproduit par l'émulation. En temps simulé, une minuterie sans retard perdait la course une partie sur deux. **Dans LispWorks**, la session du 2 décembre 2026 en montre trois sur 68 parties : 211 s, 389 s et 323 s de silence en 3 h, repérables dans `out/animots-session` à deux durées consécutives égales. L'installation de 2013 avait la même course si sa `msh-seq-all-duration`, perdue, n'avait pas de marge.
+
+**Décision du 3 décembre 2026 :** `msh-seq-all-duration` ajoute une marge de 50 ms (`*end-margin*`, `emul/restorations.lisp`). Elle doit dépasser le retard de l'horloge de MidiShare, qui traite le tic de fin : jusqu'à 6 ms mesurés dans LispWorks, 9 ms sous SBCL chargé, 17 ms avec un fil qui sature le ramasse-miettes (« Précision temporelle » du document d'analyse). Chaque partie commence donc 50 ms plus tard, ce qui ne s'entend pas. L'endurance le vérifie dans le cas le plus défavorable, minuteries sans retard ; avec `--marge 0`, elle retrouve une partie sur deux refusée. Le lecteur émulé compte toujours les partitions refusées (`midishare::*refused-scores*`) : le journal d'essai les donne à chaque ligne (`refus`), et son bilan ajoute une ligne « ATTENTION » s'il y en a eu.
+
 ### Fichiers
 
 | Fichier | Rôle |
@@ -291,8 +327,9 @@ Une fois compilé, Gerland enchaîne ses parties. Les deux premières minutes : 
 | `sbcl-player.lisp` | tests de l'émulation de la bibliothèque Player et parties de Gerland jouées par `player1`, sous SBCL |
 | `sbcl-coremidi.lisp` | essai réel du pilote CoreMIDI sous SBCL, piloté par `validation/coremidi-essai.js` |
 | `lance-gerland.lisp` | lance Gerland dans LispWorks, à la place de l'image de 2013 : CoreMIDI, journal d'essai, `restart-function` |
-| `essai-session.lisp` | journal d'essai d'une session (tas, retard de l'horloge, erreurs, notes tenues) et bilan, pour LispWorks et SBCL |
+| `essai-session.lisp` | journal d'essai d'une session (tas, retard de l'horloge, erreurs, partitions refusées, notes tenues) et bilan, pour LispWorks et SBCL |
 | `sbcl-session.lisp` | répétition d'une session en temps réel sous SBCL, sortie muette |
+| `sbcl-endurance.lisp` | endurance accélérée sous SBCL : des milliers de parties en horloge simulée, minuteries comprises (`make endurance-lisp`) |
 | `sbcl-banc.lisp` | calcule les cas du banc de la phase 4 sur l'émulation, pour `validation/compare-emulation.js` |
 | `cales/sbcl.lisp` | sous SBCL, ce que LispWorks fournit : `mp` (processus, minuteries) et `capi` (fenêtres sans effet ; une interface devient une classe vide, dont les accesseurs de panneaux rendent NIL) |
 | `emul/paquets.lisp` | paquets `MIDISHARE` (exports d'origine) et `ANIMOTS` ; `quit` et `lisp-image-name` de LispWorks |
@@ -584,6 +621,7 @@ L'installation doit tourner des jours sans intervention. Trois sortes d'essais l
 | Commande | Ce qu'elle fait | Résultat du 27 novembre 2026 |
 |---|---|---|
 | `make endurance` | le vrai lecteur joue `GRAINES` × `PARTIES` parties avec une horloge factice (`scripts/endurance.js`) | 10 000 parties, soit 450 h (18,8 jours), en 5 s : aucun arrêt, aucun trou entre parties, 78 parties vides passées, 82 notes actives au plus, tas de 4,7 à 6,3 Mo |
+| `make endurance-lisp` | le code Lisp de 2013 joue `GRAINES` × `PARTIES` parties de Gerland sur l'émulation, en horloge simulée, minuteries comprises (`lisp/sbcl-endurance.lisp`) | 3 décembre 2026 : 10 000 parties, 448,7 h, en 2 min : aucun problème, aucune partition refusée, tas vivant stable (41,1 puis 41,2 Mo) ; voir « Endurance accélérée (étape 7) » |
 | `make endurance-audio` | la même partition passe par le module RustySynth sous Node, sans carte son, et le son est vérifié (`scripts/endurance-audio.js`) | 12 h de son en 4 min 40 s (154 fois le temps réel) : aucun NaN, aucune saturation (crête 0,123), mémoire du module constante |
 
 Ce que ces essais cherchent :
@@ -737,6 +775,7 @@ lisp/
   lance-gerland.lisp      lance Gerland dans LispWorks (CoreMIDI, journal d'essai, restart-function)
   essai-session.lisp      journal d'essai d'une session et bilan (LispWorks, SBCL)
   sbcl-session.lisp       répétition d'une session en temps réel sous SBCL, sortie muette
+  sbcl-endurance.lisp     endurance accélérée sous SBCL, en horloge simulée (make endurance-lisp)
   sbcl-banc.lisp          cas du banc de la phase 4 calculés sur l'émulation
   emul/                   émulation de MidiShare, de CLCE.framework et de la bibliothèque Player
   cales/sbcl.lisp         sous SBCL, les paquets mp et capi de LispWorks
@@ -829,7 +868,7 @@ Le portage reproduit le comportement de 2013, y compris ces anomalies probables.
 - **Rationnels et flottants.** Le Lisp calcule en rationnels exacts, le portage en flottants doubles. Les durées restent exactes au tick près grâce à `ticks()`, comme la phase 4 l'a vérifié. Seule exception : les décimales de la séquence 29, qui sont des flottants simple précision en Lisp et donnent jusqu'à 3,6 ms d'écart.
 - **Liste nue dans un rythme.** Une liste qui ne suit pas un symbole de n-olet (`((1 2) 3)`) provoque une erreur ici. En Lisp, elle passait sans erreur mais donnait une durée incohérente.
 - **Pitch-bend.** CLCE envoie un pitch-bend avant chaque note. Le port ne garde que ceux qui changent la valeur du canal, dans l'ordre du temps, ce qui a le même effet. Une note de vélocité 0 n'envoie pas le sien.
-- **Durée d'une partie.** C'est la fin de la dernière note (`score.end`), notes muettes comprises. Les notes en « long staccato » (`stac` de 3 à 8) peuvent résonner au-delà de la fin tirée, comme dans le Lisp. Le `msh-seq-all-duration` d'origine, qui fixait l'enchaînement, n'est pas dans les sources disponibles. L'émulation Lisp le restaure par la fin de la partition du lecteur, soit 10 à 30 ms de plus que `score.end` par partie. Reprendre cet écart dans le portage serait une décision de restauration, qui n'est pas prise.
+- **Durée d'une partie.** C'est la fin de la dernière note (`score.end`), notes muettes comprises. Les notes en « long staccato » (`stac` de 3 à 8) peuvent résonner au-delà de la fin tirée, comme dans le Lisp. Le `msh-seq-all-duration` d'origine, qui fixait l'enchaînement, n'est pas dans les sources disponibles. L'émulation Lisp le restaure par la fin de la partition du lecteur plus une marge de 50 ms, soit 60 à 80 ms de plus que `score.end` par partie. Reprendre cet écart dans le portage serait une décision de restauration, qui n'est pas prise.
 - **Lecteur MidiShare de 2013 non émulé (décision du 25 novembre 2026).** Avant de jouer, `player` (`8Player.lisp`) ramenait les dates de 5 040 à 504 ticks par noire, avec un arrondi qui atteint 1 ms, et raccourcissait chaque note de 2 ticks à 504 par noire, soit environ 4 ms. Le portage joue la partition à 5 040 ticks par noire, avec la durée `floor(dur × stac) − 1` de CLCE. L'écart est inaudible. La phase 4 compare la partition écrite dans `*out*`, pas ce que le lecteur en jouait.
 - **Notes de plus de 65 535 ticks (séquence 12), constat du 2 décembre 2026.** Le champ `dur` d'une note MidiShare a 16 bits. La séquence 12 écrit des notes de 80 639 et 120 959 ticks, soit 16 et 24 noires, réduites modulo 65 536 à 15 103 et 55 423 ticks dans `*out*`. `player` relisait ces durées par `midi-get-field`, sans signe. En 2013, ces notes jouaient donc 3 et 11 noires environ. Le portage et le banc de la phase 4 les jouent en entier. L'émulation (`lisp/`) reproduit la troncature. La reproduire dans le portage serait une décision de restauration, qui n'est pas prise. Sur 20 graines, cela concerne 407 notes.
 - **`seq` en temps renversé.** À `ctime = etime`, `seq` rend NIL au lieu de l'erreur de `nth -1` du Lisp.

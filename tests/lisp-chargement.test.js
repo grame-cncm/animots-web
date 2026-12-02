@@ -13,7 +13,9 @@
  * Sur macOS, avec `@julusian/midi`, le pilote CoreMIDI est essayé pour de vrai : des messages muets
  * envoyés sur deux sources virtuelles sont reçus par un moniteur (`validation/coremidi-essai.js`).
  * Une courte session de Gerland est jouée en temps réel, sortie muette (`lisp/sbcl-session.lisp`) :
- * parties enchaînées par les minuteries, journal d'essai sans ligne « ATTENTION ».
+ * parties enchaînées par les minuteries, journal d'essai sans ligne « ATTENTION ». Une courte
+ * endurance accélérée fait enchaîner des parties en horloge simulée (`lisp/sbcl-endurance.lisp`),
+ * puis vérifie que l'outil trouve l'arrêt de la chaîne et la boucle à vide qu'on lui simule.
  * Sans SBCL, ces tests sont signalés comme sautés.
  * LispWorks, lui, ne se pilote pas en ligne de commande : on y charge le même fichier à la main.
  */
@@ -105,6 +107,47 @@ test('session de Gerland en temps réel, sortie muette : parties jouées, journa
   } finally {
     rmSync(dossier, { recursive: true, force: true });
   }
+});
+
+/**
+ * Lance l'endurance accélérée sous SBCL, avec ARGS, dans un dossier temporaire.
+ * @param {Array<string>} args Options de `lisp/sbcl-endurance.lisp`.
+ * @returns {{status: number|null, sortie: string}}
+ */
+function endurance(args) {
+  const dossier = mkdtempSync(join(tmpdir(), 'animots-endurance-'));
+  try {
+    const r = spawnSync('sbcl', ['--script', join(ROOT, 'lisp', 'sbcl-endurance.lisp'), '--dossier', dossier, ...args],
+      { encoding: 'utf8', timeout: 120000 });
+    return { status: r.status, sortie: `${r.stdout}${r.stderr}` };
+  } finally {
+    rmSync(dossier, { recursive: true, force: true });
+  }
+}
+
+test('endurance accélérée de Gerland en horloge simulée : parties enchaînées, aucun problème', { skip: HAS_SBCL ? false : 'sbcl absent' }, () => {
+  // minuteries sans retard : la marge de msh-seq-all-duration laisse le lecteur s'arrêter avant
+  // la partie suivante, qui serait sinon refusée une fois sur deux
+  const { status, sortie } = endurance(['--graines', '3', '--depuis', '6', '--parties', '40', '--memoire', '10', '--retard', '0']);
+  assert.equal(status, 0, sortie.slice(-3000));
+  assert.match(sortie, /^120 parties, 3 graines, /m);
+  assert.match(sortie, /partitions refusées par le lecteur \(silence de la durée de la précédente\) : 0$/m);
+  assert.match(sortie, /^aucun problème$/m);
+  assert.ok(!sortie.includes('ATTENTION'), sortie);
+});
+
+test('endurance accélérée : l’outil trouve l’arrêt de la chaîne, la boucle à vide et les silences', { skip: HAS_SBCL ? false : 'sbcl absent' }, () => {
+  const arret = endurance(['--graines', '1', '--parties', '20', '--panne', 'arret']);
+  assert.equal(arret.status, 1, arret.sortie.slice(-3000));
+  assert.match(arret.sortie, /ATTENTION endurance : arrêt : graine 1 : la partie suivante n'est plus programmée après 5 parties/);
+  const vide = endurance(['--graines', '1', '--parties', '150', '--panne', 'vide']);
+  assert.equal(vide.status, 1, vide.sortie.slice(-3000));
+  assert.match(vide.sortie, /ATTENTION endurance : boucle à vide : graine 1 : 101 parties vides de suite/);
+  // sans la marge de msh-seq-all-duration, la minuterie de next-sequence passe avant la fin du lecteur
+  const sansMarge = endurance(['--graines', '1', '--parties', '10', '--retard', '0', '--marge', '0']);
+  assert.equal(sansMarge.status, 1, sansMarge.sortie.slice(-3000));
+  assert.match(sansMarge.sortie, /partitions refusées par le lecteur \(silence de la durée de la précédente\) : 5$/m);
+  assert.match(sansMarge.sortie, /ATTENTION endurance : partie interrompue : /);
 });
 
 const HAS_COREMIDI = HAS_SBCL && process.platform === 'darwin' && (await loadMidi()) !== null;

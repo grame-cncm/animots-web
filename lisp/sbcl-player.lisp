@@ -210,13 +210,14 @@ Dates en ms (TTempoConverter) : tick 1 à 0,99 ms (tempo 120 avant le tick 1), k
   (flet ((tous (cle test) (every (lambda (b) (funcall test (getf b cle))) bilan)))
     (verifier (format nil "~D parties : chacune est acceptée par le lecteur et jouée" *parties*)
       (tous :en-jeu #'identity))
-    (verifier "chaque partie s'arrête seule à msh-seq-all-duration (fin du Player)"
-      (and (tous :arret (lambda (s) (= s kIdle)))
-           (every (lambda (b) (= (getf b :courante) (getf b :duree))) bilan)))
-    (verifier "au tempo 60, msh-seq-all-duration = fin de *out* (5 040 par noire) + 10 à 30 ms"
+    (verifier "chaque partie s'arrête seule, *end-margin* (50 ms) avant msh-seq-all-duration"
+      (and (= *end-margin* 50)
+           (tous :arret (lambda (s) (= s kIdle)))
+           (every (lambda (b) (= (+ (getf b :courante) *end-margin*) (getf b :duree))) bilan)))
+    (verifier "au tempo 60, msh-seq-all-duration = fin de *out* (5 040 par noire) + 60 à 80 ms"
       (every (lambda (b)
                (or (not (equal (getf b :tempi) '(1000000)))
-                   (<= 10 (- (getf b :duree) (/ (getf b :fin) 5.04)) 30)))
+                   (<= 60 (- (getf b :duree) (/ (getf b :fin) 5.04)) 80)))
              bilan))
     ;; Solde par port, canal et hauteur : un key-on de vélocité non nulle ouvre, un key-off ou
     ;; un key-on de vélocité nulle ferme. *out* a aussi ses propres key-on et key-off, et il

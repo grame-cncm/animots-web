@@ -38,6 +38,14 @@
 
 (defvar *player-framework* nil)
 
+(defvar *refused-scores* 0
+  "Scores refused by SetAllTrackPlayer since loading (player not idle, or TPQ not positive).
+In Gerland, the timer of next-sequence can expire before the typeScoreEnd event, which comes
+back to the player one tick after the end date: the new score is refused, StartPlayer starts
+the previous one again, and the late typeScoreEnd stops it at once (TEventReceiver::ReceiveStop
+stops unconditionally). The part is then a silence as long as the previous one. The trial
+journal and the accelerated endurance report this count.")
+
 (defun player-framework ()
   "Used to load the Player library: there is nothing left to load."
   (setq *player-framework* t))
@@ -745,7 +753,7 @@ stays. The events of SEQ belong to the player afterwards."
     (cond ((null player) PLAYERerrAppl)
           (t (with-player-lock
                (if (or (/= (player-rec-state player) kIdle) (<= tpq 0))
-                   PLAYERerrSequencer
+                   (progn (incf *refused-scores*) PLAYERerrSequencer)
                    (let ((events (build-score seq)))
                      ;; a new player (TPlayerFactory), track table cleared (DefaultState)
                      (setf (player-rec-tpq player) tpq
