@@ -52,10 +52,10 @@
   "Exécute CORPS sur une émulation remise à neuf, en horloge simulée à la date DEBUT, en
 recueillant la sortie dans la variable SORTIE : liste de (date port octets…)."
   `(let ((sortie '())
-         (*journal* (make-broadcast-stream)))
-     (reinitialiser)
-     (horloge-simulee ,debut)
-     (let ((*sortie* (lambda (date port octets)
+         (*log* (make-broadcast-stream)))
+     (reset-emulation)
+     (simulated-clock ,debut)
+     (let ((*output* (lambda (date port octets)
                        (push (list* date port (coerce octets 'list)) sortie))))
        (flet ((sortie () (reverse sortie)))
          (declare (ignorable #'sortie))
@@ -204,14 +204,14 @@ recueillant la sortie dans la variable SORTIE : liste de (date port octets…)."
       (MidiConnect a b 1)
       (loop for d in '(30 10 20 10) for p from 60
             do (MidiSendAt a (note* :pitch p) d))
-      (avancer-jusqua 15)
+      (advance-to 15)
       (let ((n15 (MidiCountEvs b)))
-        (avancer-jusqua 40)
+        (advance-to 40)
         (and (= 2 n15)
              (equal '((10 . 61) (10 . 63) (20 . 62) (30 . 60))
                     (loop for e = (MidiGetEv b) while e collect (cons (date e) (pitch e))))
              (= 40 (MidiGetTime))
-             (= 1 (ref (progn (MidiSendAt a (note*) 50) (avancer 20) (MidiGetEv b))))
+             (= 1 (ref (progn (MidiSendAt a (note*) 50) (advance 20) (MidiGetEv b))))
              (= 60 (MidiGetTime)))))))
 
 (verifier "un événement en retard part au tic suivant, avant ceux déjà prévus pour ce tic"
@@ -221,7 +221,7 @@ recueillant la sortie dans la variable SORTIE : liste de (date port octets…)."
       (MidiSendAt a (note* :pitch 1) 101)
       (MidiSendIm a (note* :pitch 2))
       (MidiSendAt a (note* :pitch 3) 50)
-      (avancer-jusqua 101)
+      (advance-to 101)
       (equal '((2 . 100) (3 . 50) (1 . 101))
              (loop for e = (MidiGetEv b) while e collect (cons (pitch e) (date e)))))))
 
@@ -238,7 +238,7 @@ recueillant la sortie dans la variable SORTIE : liste de (date port octets…)."
       (MidiSendIm a (ev* typeSysEx :chan 2))
       (MidiSendIm a (ev* typeProgChange :chan 3))
       (MidiSendIm a (note* :chan 3 :port 1 :pitch 3))
-      (avancer 1)
+      (advance 1)
       (equal (list (cons typeNote 1) (cons typeSysEx 0))
              (loop for e = (MidiGetEv b) while e collect (cons (evtype e) (pitch e)))))))
 
@@ -248,7 +248,7 @@ recueillant la sortie dans la variable SORTIE : liste de (date port octets…)."
       (MidiConnect a b 1)
       (MidiConnect a c 1)
       (MidiSendIm a e)
-      (avancer 1)
+      (advance 1)
       (let ((eb (MidiGetEv b)) (ec (MidiGetEv c)))
         (and eb ec (not (eq eb ec)) (not (eq eb e)) (= 5 (pitch eb)) (= 5 (pitch ec)))))))
 
@@ -261,14 +261,14 @@ recueillant la sortie dans la variable SORTIE : liste de (date port octets…)."
       (MidiSendAt a (note*) 10)
       (MidiSendAt a (note*) 10)
       (MidiSendAt a (note*) 12)
-      (avancer-jusqua 20)
+      (advance-to 20)
       (equal (reverse appels) (list (list b 10 2) (list b 12 1))))))
 
 (verifier "événement privé : déposé chez l'application elle-même, sans connexion"
   (avec-essai ()
     (let ((a (MidiOpen "a")))
       (MidiSendIm a (ev* typePrivate :champs '(42)))
-      (avancer 1)
+      (advance 1)
       (= 42 (MidiGetField (MidiGetEv a) 0)))))
 
 ;;; ------------------------------------------------------------------ tâches
@@ -278,9 +278,9 @@ recueillant la sortie dans la variable SORTIE : liste de (date port octets…)."
     (let* ((a (MidiOpen "a")) (appels '()))
       (MidiTask (lambda (date ref a1 a2 a3) (push (list date ref a1 a2 a3 (MidiGetTime)) appels))
                 50 a 'x 2 "z")
-      (avancer-jusqua 49)
+      (advance-to 49)
       (let ((avant (copy-list appels)))
-        (avancer-jusqua 60)
+        (advance-to 60)
         (and (null avant) (equal appels (list (list 50 a 'x 2 "z" 50))))))))
 
 (verifier "MidiForgetTask : la tâche oubliée n'est pas appelée"
@@ -288,7 +288,7 @@ recueillant la sortie dans la variable SORTIE : liste de (date port octets…)."
     (let* ((a (MidiOpen "a")) (appelee nil)
            (tache (MidiTask (lambda (&rest r) (declare (ignore r)) (setf appelee t)) 10 a 0 0 0)))
       (MidiForgetTask tache)
-      (avancer-jusqua 20)
+      (advance-to 20)
       (and (not appelee) (= typedead (evtype tache))))))
 
 (verifier "MidiDTask : déposée à sa date, exécutée par MidiExec1DTask ; field 1 = a1"
@@ -296,9 +296,9 @@ recueillant la sortie dans la variable SORTIE : liste de (date port octets…)."
     (let* ((a (MidiOpen "a")) (appels '())
            (tache (MidiDTask (lambda (date ref a1 a2 a3) (push (list date ref a1 a2 a3) appels))
                              30 a 7 0 0)))
-      (avancer-jusqua 29)
+      (advance-to 29)
       (let ((n29 (MidiCountDTasks a)))
-        (avancer-jusqua 30)
+        (advance-to 30)
         (let ((n30 (MidiCountDTasks a)))
           (MidiExec1DTask a)
           (and (= 0 n29) (= 1 n30) (= 0 (MidiCountDTasks a)) (= 7 (MidiGetField tache 1))
@@ -309,17 +309,17 @@ recueillant la sortie dans la variable SORTIE : liste de (date port octets…)."
     (let ((a (MidiOpen "a")) (b (MidiOpen "b")))
       (MidiConnect a b 1)
       (MidiTask (lambda (&rest r) (declare (ignore r)) (MidiSendIm a (note*))) 10 a 0 0 0)
-      (avancer-jusqua 20)
+      (advance-to 20)
       (= 10 (date (MidiGetEv b))))))
 
 (verifier "une erreur dans une tâche est comptée, et l'horloge continue"
   (avec-essai ()
-    (let ((a (MidiOpen "a")) (b (MidiOpen "b")) (avant *erreurs*))
+    (let ((a (MidiOpen "a")) (b (MidiOpen "b")) (avant *errors*))
       (MidiConnect a b 1)
       (MidiTask (lambda (&rest r) (declare (ignore r)) (error "essai")) 10 a 0 0 0)
       (MidiSendAt a (note*) 11)
-      (avancer-jusqua 20)
-      (and (= (1+ avant) *erreurs*) (= 1 (MidiCountEvs b))))))
+      (advance-to 20)
+      (and (= (1+ avant) *errors*) (= 1 (MidiCountEvs b))))))
 
 ;;; ------------------------------------------------------------------ pilote de sortie
 
@@ -328,7 +328,7 @@ recueillant la sortie dans la variable SORTIE : liste de (date port octets…)."
     (let ((a (MidiOpen "a")))
       (MidiConnect a 0 1)
       (MidiSendAt a (note* :pitch 60 :vel 100 :dur 250 :chan 1 :port 1) 1000)
-      (avancer-jusqua 2000)
+      (advance-to 2000)
       (equal (sortie) '((1000 1 #x91 60 100) (1250 1 #x91 60 0))))))
 
 (verifier "note de durée 40000 : le pilote lit la durée sans signe (fin à date + 40000)"
@@ -336,7 +336,7 @@ recueillant la sortie dans la variable SORTIE : liste de (date port octets…)."
     (let ((a (MidiOpen "a")))
       (MidiConnect a 0 1)
       (MidiSendAt a (note* :pitch 60 :dur 40000) 1000)
-      (avancer-jusqua 100000)
+      (advance-to 100000)
       (equal (sortie) '((1000 0 #x90 60 100) (41000 0 #x90 60 0))))))
 
 (verifier "note de durée 70000 : tronquée à 16 bits, elle finit à date + 4464"
@@ -344,7 +344,7 @@ recueillant la sortie dans la variable SORTIE : liste de (date port octets…)."
     (let ((a (MidiOpen "a")))
       (MidiConnect a 0 1)
       (MidiSendAt a (note* :pitch 60 :dur 70000) 1000)
-      (avancer-jusqua 100000)
+      (advance-to 100000)
       (equal (sortie) '((1000 0 #x90 60 100) (5464 0 #x90 60 0))))))
 
 (verifier "traduction en octets : contrôleur, programme, pitch-bend, sysex, NRPN"
@@ -360,7 +360,7 @@ recueillant la sortie dans la variable SORTIE : liste de (date port octets…)."
       (MidiSendIm a sx)
       (MidiSendIm a (ev* typeNonRegParam :champs '(200 1000)))
       (MidiSendIm a (ev* typeTempo :champs '(500000)))
-      (avancer 1)
+      (advance 1)
       (equal (mapcar #'cddr (sortie))
              '((#xB1 7 100) (#xC1 5) (#xE2 0 64) (#xF0 1 2 3 #xF7)
                (#xB0 99 1) (#xB0 98 72) (#xB0 6 7) (#xB0 38 104))))))
@@ -371,7 +371,7 @@ recueillant la sortie dans la variable SORTIE : liste de (date port octets…)."
       (MidiConnect a 0 1)
       (MidiConnect 0 b 1)
       (MidiSendIm a (note*))
-      (avancer 1)
+      (advance 1)
       (and (= 0 (MidiCountEvs b)) (= 1 (length (sortie)))))))
 
 (verifier "entrée : un événement envoyé par MidiShare (0) va à ses destinations"
@@ -379,33 +379,33 @@ recueillant la sortie dans la variable SORTIE : liste de (date port octets…)."
     (let ((b (MidiOpen "b")))
       (MidiConnect 0 b 1)
       (MidiSendIm 0 (note* :pitch 64))
-      (avancer 1)
+      (advance 1)
       (= 64 (pitch (MidiGetEv b))))))
 
 ;;; ------------------------------------------------------------------ horloge réelle
 
 (verifier "horloge réelle : la note sort à sa date, sa fin 20 ms plus tard"
   (let ((sortie '()) (verrou (sb-thread:make-mutex)))
-    (reinitialiser)
-    (horloge-reelle)
-    ;; *sortie* est appelée par le processus de l'horloge : on la pose (setf), un let ne
+    (reset-emulation)
+    (real-clock)
+    ;; *output* est appelée par le processus de l'horloge : on la pose (setf), un let ne
     ;; vaudrait que dans ce processus-ci.
-    (setf *sortie* (lambda (date port octets)
+    (setf *output* (lambda (date port octets)
                      (sb-thread:with-mutex (verrou)
-                       (push (list date (temps-reel) port (coerce octets 'list)) sortie))))
+                       (push (list date (real-time-ms) port (coerce octets 'list)) sortie))))
     (let ((a (MidiOpen "a")))
       (MidiConnect a 0 1)
       (let ((d (+ (MidiGetTime) 30)))
         (MidiSendAt a (note* :dur 20) d)
         (loop repeat 200 until (= 2 (length sortie)) do (sleep 0.005))
-        (arreter-horloge)
+        (stop-clock)
         (let ((s (reverse sortie)))
           (and (= 2 (length s))
                (= d (first (first s))) (= (+ d 20) (first (second s)))
                ;; jamais en avance sur sa date
                (every (lambda (x) (>= (second x) (first x))) s)
-               (progn (setf *sortie* nil) t)))))))
+               (progn (setf *output* nil) t)))))))
 
-(reinitialiser)
+(reset-emulation)
 (format t "~D échec~:P.~%" *echecs*)
 (sb-ext:exit :code (if (zerop *echecs*) 0 1))

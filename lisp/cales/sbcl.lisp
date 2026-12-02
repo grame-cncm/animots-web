@@ -58,10 +58,11 @@
 
 (in-package :capi)
 
-(defmacro define-interface (&rest r)
-  "Les fenêtres CAPI n'existent pas sous SBCL."
+(defmacro define-interface (name &rest r)
+  "Les fenêtres CAPI n'existent pas sous SBCL : l'interface devient une classe vide, pour que
+make-instance réussisse (open-msh-player crée la fenêtre du lecteur)."
   (declare (ignore r))
-  nil)
+  `(defclass ,name () ()))
 
 (defun apply-in-pane-process (&rest r) (declare (ignore r)) nil)
 (defun display (&rest r) (declare (ignore r)) nil)

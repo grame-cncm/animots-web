@@ -26,7 +26,7 @@ Portage en JavaScript d'**Animots**, l'installation sonore du Parc de Gerland (2
 | — | Échantillonneur intégré (RustySynth), à la place de Kontakt | **prototype** : page et exécuteur, SoundFont du multi ; 299 échantillons du multi introuvables, pas encore essayé sur une carte 16 voies |
 | — | Code Lisp d'origine sur une émulation de MidiShare (`lisp/`), dans LispWorks, sortie CoreMIDI | **étapes 1 à 3 faites** : tout CLCE, Prorythme et Gerland se charge ; noyau MidiShare et partition (`CLCE.framework`) émulés ; sur 860 cas, `*out*` est identique au banc de la phase 4 ; lecteur et sortie CoreMIDI à écrire |
 
-La suite compte 278 tests (`npm test`).
+La suite compte 279 tests (`npm test`).
 
 ## Lancer les tests
 
@@ -109,7 +109,7 @@ Les versions plus récentes (2015, 2017), d'où le portage était parti, n'en di
 
 Une seconde voie, décidée le 2 décembre 2026 : faire jouer Animots par le code Lisp de 2013 lui-même, dans **LispWorks Personal 8.1**, sans aucune partie native. MidiShare, le framework C de la partition (`CLCE.framework`) et la bibliothèque Player sont remplacés par une émulation en Lisp, qui garde les noms de leurs fonctions C. Tous les fichiers Lisp de CLCE qui les appellent se chargent donc sans modification. La sortie MIDI passera par CoreMIDI, appelé par la FLI de LispWorks. L'analyse et le plan sont hors du dépôt (`analyse-clce-lisp-sans-natif.md`, à côté du plan du portage).
 
-**État : étape 3 sur 7.** Tout se charge. Le noyau MidiShare et la partition de `CLCE.framework` (fonctions `S…`) sont émulés (sections suivantes). Gerland calcule ses partitions sur cette émulation, à l'identique du banc de la phase 4. Le lecteur et la sortie CoreMIDI sont encore des bouchons : un appel signale une erreur qui nomme la fonction et l'étape du plan qui l'écrira.
+**État : étape 4 sur 7.** Tout se charge. Le noyau MidiShare, la partition de `CLCE.framework` (fonctions `S…`) et la bibliothèque Player sont émulés (sections suivantes). Gerland calcule ses partitions sur cette émulation, à l'identique du banc de la phase 4, et `player1` les joue, en horloge simulée. La sortie CoreMIDI reste à écrire (étape 5) : sans elle, rien ne sort de la machine. Les fonctions encore en bouchon signalent une erreur qui les nomme.
 
 **Charger dans LispWorks.** L'édition Personal n'a pas de fichier d'initialisation. À chaque session, charger `lisp/charge-animots.lisp` depuis l'IDE (menu File > Load…, ou `(load "…/lisp/charge-animots.lisp")` dans le Listener). Le code est chargé dans le paquet `ANIMOTS`, qui tient lieu de `CL-USER`.
 
@@ -119,12 +119,14 @@ Une seconde voie, décidée le 2 décembre 2026 : faire jouer Animots par le cod
 sbcl --script lisp/sbcl-charge.lisp
 sbcl --script lisp/sbcl-midishare.lisp
 sbcl --script lisp/sbcl-score.lisp
+sbcl --script lisp/sbcl-player.lisp
 node validation/compare-emulation.js --seeds 20
 ```
 
 - `sbcl-charge.lisp` charge tout. Il vérifie ensuite que l'application « clce » est ouverte et connectée, que `*out*` existe, et que Prorythme, Gerland et le lecteur de 2013 sont chargés. Il fait enfin jouer l'émulation à travers CLCE, en horloge simulée : une note envoyée par `clce`, et une fonction différée par `midi-funcall`.
 - `sbcl-midishare.lisp` lance les tests unitaires de l'émulation de MidiShare.
 - `sbcl-score.lisp` lance ceux de l'émulation de `CLCE.framework`.
+- `sbcl-player.lisp` lance ceux de la bibliothèque Player, puis fait jouer 16 parties de Gerland par `player1`, en horloge simulée.
 - `compare-emulation.js` compare la partition `*out*` calculée sur l'émulation à celle du banc de la phase 4. `npm test` n'en lance qu'une graine, en 2 s ; les 20 graines prennent 10 s.
 
 ### L'émulation de MidiShare
@@ -148,10 +150,10 @@ node validation/compare-emulation.js --seeds 20
 - **Tâches** (`msTasks.c`). `MidiTask` et `MidiCall` sont appelées par l'horloge, avec `(date refnum a1 a2 a3)`, et `MidiGetTime` y vaut la date du tic. `MidiDTask` dépose la tâche dans la file de l'application, qui l'exécute par `MidiExec1DTask`. Une tâche oubliée devient `typeDead`.
 - **Horloge.**
   - Par défaut, elle est réelle : un processus « horloge MidiShare » attend la prochaine date.
-  - `(midishare::horloge-simulee)` arrête le temps. Il n'avance plus que par `(midishare::avancer-jusqua date)`, qui traite tous les tics dans le processus appelant. Les tests en ont besoin, et l'endurance accélérée de l'étape 7 en aura besoin.
+  - `(midishare::simulated-clock)` arrête le temps. Il n'avance plus que par `(midishare::advance-to date)`, qui traite tous les tics dans le processus appelant. Les tests en ont besoin, et l'endurance accélérée de l'étape 7 en aura besoin.
   - Les dates restent sur 32 bits, soit 49,7 jours.
-- **Sortie** (`EventToMidiStream.c`, `msMidiInOut.c`). Ce que reçoit MidiShare (numéro 0) est traduit en octets MIDI et remis à la fonction `midishare::*sortie*`, de `(date port octets)`. Sans elle, rien ne sort. Une note part en key-on, puis en key-on de vélocité nulle après sa durée. Les messages sont complets (pas de statut courant), et les octets de données ne sont pas masqués à 7 bits. Il faut poser `*sortie*` par `setf` : une liaison par `let` ne serait pas vue du processus de l'horloge. Le pilote CoreMIDI de l'étape 5 s'y branchera.
-- **Erreurs.** Une erreur dans une tâche, une alarme ou le pilote est attrapée et comptée (`midishare::*erreurs*`). Elle est signalée par une ligne « ATTENTION », et l'horloge continue.
+- **Sortie** (`EventToMidiStream.c`, `msMidiInOut.c`). Ce que reçoit MidiShare (numéro 0) est traduit en octets MIDI et remis à la fonction `midishare::*output*`, de `(date port octets)`. Sans elle, rien ne sort. Une note part en key-on, puis en key-on de vélocité nulle après sa durée. Les messages sont complets (pas de statut courant), et les octets de données ne sont pas masqués à 7 bits. Il faut poser `*output*` par `setf` : une liaison par `let` ne serait pas vue du processus de l'horloge. Le pilote CoreMIDI de l'étape 5 s'y branchera.
+- **Erreurs.** Une erreur dans une tâche, une alarme ou le pilote est attrapée et comptée (`midishare::*errors*`). Elle est signalée par une ligne « ATTENTION », et l'horloge continue.
 - **Mémoire.** Le ramasse-miettes tient lieu des cellules de MidiShare : libérer ne fait rien, et `MidiFreeSpace` rend une grande constante.
 - **Bouchons.** Il en reste pour la synchronisation, le SMPTE, les pilotes et les « slots » de MidiShare 1.9. CLCE ne fait que les référencer.
 
@@ -168,7 +170,7 @@ node validation/compare-emulation.js --seeds 20
   - `SBackwardRead` prend la date du nouvel événement précédent ;
   - `SRemoveEv` laisse le `link` de l'événement retiré ;
   - `SMatchKeyOff` laisse la date courante à 0.
-- **Tri (`SSort`).** Sur i386, le tri radix du binaire ordonne les dates aux octets inversés : 256 passe avant 1. La variable `*tri-i386*` choisit entre ce tri, par défaut, et le tri correct de la tranche ppc. Le binaire de 2011 contient les deux tranches. Celle qu'exécutait la machine de Gerland en 2013 n'est pas établie, mais ce devait être un Mac Intel.
+- **Tri (`SSort`).** Sur i386, le tri radix du binaire ordonne les dates aux octets inversés : 256 passe avant 1. La variable `*i386-sort*` choisit entre ce tri, par défaut, et le tri correct de la tranche ppc. Le binaire de 2011 contient les deux tranches. Celle qu'exécutait la machine de Gerland en 2013 n'est pas établie, mais ce devait être un Mac Intel.
 - **Entiers.** Les arguments `long` arrivent de Lisp comme par l'interface CFFI de 2011 : tronqués à 32 bits signés. Seule exception, `most-positive-fixnum`, que `5-Midi-Score.lisp` passe pour « sans limite » : il vaut 536 870 911, sa valeur dans LispWorks 32 bits.
 - **Pointeurs.** La partition nulle et la sélection nulle sont NIL. Là où le binaire plantait (`SSplice` sans événement après le curseur), une erreur Lisp est signalée.
 - **Rappels.** Une sélection rend un entier, dont seul l'octet bas compte, comme le `%al` du binaire. Une sélection qui ne rend pas d'entier compte pour 0. C'est le cas de `c-select-int` quand une erreur y est rattrapée.
@@ -176,6 +178,28 @@ node validation/compare-emulation.js --seeds 20
 **Validation.**
 - `sbcl-score.lisp` reprend une à une les vérifications des fonctions `S…` du programme d'essai du C (`reference/clce-framework/essai/`), avec les mêmes valeurs attendues, auxquelles s'ajoutent celles propres à la traduction (99 en tout).
 - `validation/compare-emulation.js` fait calculer à Gerland, sur l'émulation, les cas du banc de la phase 4 : les 36 séquences, les 6 essais et 12 parties enchaînées, sur 20 graines, avec le même aléa. Il compare ensuite les événements bruts de `*out*`, comme multiensembles. Résultat : les 860 cas sont identiques, soit 2 869 685 événements. Seules 407 notes de la séquence 12 diffèrent, parce que leur durée dépasse 16 bits. Gerland ne se sert toutefois de `*out*` que pour écrire, déplacer le curseur et effacer. Les autres fonctions ne sont vérifiées que par les tests unitaires.
+
+### L'émulation de la bibliothèque Player
+
+`emul/player.lisp` suit le source C++ du Player 2.14 (`~/Developpements/midishare/libraries/player/src`, GRAME, LGPL). Le lecteur est une application MidiShare, construite sur l'émulation de la section précédente. Chaque fonction cite la classe qu'elle reproduit.
+
+- **La partition** (`SetAllTrackPlayer`). Chaque note devient un key-on et un key-off de vélocité 64, daté de `date + durée`, la durée lue sans signe. Un tempo et une mesure à la date 0 deviennent le tempo et la mesure initiaux (sinon 120 à la noire et 4/4). Un événement privé `typeScoreEnd` ferme la partition, 10 ticks après le dernier événement. Pendant le jeu, la partition est refusée (`PLAYERerrSequencer`) et l'ancienne reste.
+- **Le jeu.** Chaque tranche, c'est-à-dire les événements d'une même date, est une tâche MidiShare à sa date en millisecondes. La tâche envoie des copies des événements et prévoit la tranche suivante. Les ticks deviennent des millisecondes par l'arithmétique entière du C++ (`TTempoConverter`, en unités de 10 µs). Deux tranches qui tombent à la même milliseconde se suivent d'un tic, comme dans MidiShare. Avec `player1`, le premier key-on part donc 3 ms après `StartPlayer`.
+- **La fin.** L'événement `typeScoreEnd` revient au lecteur, qui s'arrête de lui-même.
+- **L'arrêt** (`StopPlayer`) envoie aussitôt un key-off pour chaque note tenue, et relâche la pédale (`ChaseOff`). `PausePlayer` s'arrête sans rien envoyer, et `ContPlayer` reprend à la position courante.
+- **L'état** (`GetStatePlayer`, `GetEndScorePlayer`) donne la date en millisecondes, la position en mesure, temps et unité, la mesure, le tempo et l'état.
+- **Pistes.** Une piste se rend muette ou soliste (`SetParamPlayer`). La piste d'un événement est son `refnum`, que `player1` pose à `16 × port + canal + 1`.
+- **Non émulé.** L'enregistrement, les boucles, la synchronisation externe et le SMPTE, `SetTempoPlayer`, le pas à pas, les pistes séparées et les fichiers MIDI restent des bouchons. Gerland n'en appelle aucun.
+
+**Restauration de `msh-seq-all-duration` et `msh-seq-duration`** (décision de l'utilisateur, 2 décembre 2026). Gerland les appelle, mais leur source est perdue. `emul/restorations.lisp` les réécrit d'après leur usage :
+- `msh-seq-all-duration` rend la fin de la partition du lecteur (`GetEndScorePlayer`), en millisecondes : le dernier key-off, plus les 10 ticks de `typeScoreEnd`. `start-sequence` prévoit la partie suivante après cette durée. Une valeur plus courte ferait arriver la partie suivante pendant le jeu : `SetAllTrackPlayer` la refuserait, et `StartPlayer` rejouerait l'ancienne.
+- `msh-seq-duration` rend la date courante du lecteur (`GetStatePlayer`), que `print-sequence` affiche chaque seconde.
+
+Au tempo 60 de Gerland, `player1` joue à 504 ticks par noire. Une partie dure donc la fin de `*out*` (5 040 ticks par noire), plus 10 à 30 ms.
+
+**Validation.** `sbcl-player.lisp` vérifie les dates en millisecondes, la fin de partition, le refus pendant le jeu, l'arrêt sur `typeScoreEnd`, `ChaseOff`, la pause et la reprise, la piste muette et la durée lue sans signe. Il fait ensuite calculer à Gerland 16 parties, que `player1` joue l'une après l'autre. Chaque partie doit s'arrêter seule à `msh-seq-all-duration`, chaque key-on doit avoir son key-off, et aucune erreur ne doit être attrapée.
+
+Une durée de 14 ticks au plus, à 5 040 par noire, deviendrait négative dans `player1`, puis longue de 65 535 ticks une fois lue sans signe. Elle allongerait sa partie de plus d'une minute. Ce cas n'arrive pas : sur 1 000 parties de 5 graines, soit 412 676 notes, la plus courte dure 314 ticks.
 
 ### Fichiers
 
@@ -185,13 +209,15 @@ node validation/compare-emulation.js --seeds 20
 | `sbcl-charge.lisp` | chargement et vérification sous SBCL |
 | `sbcl-midishare.lisp` | tests unitaires de l'émulation de MidiShare, sous SBCL |
 | `sbcl-score.lisp` | tests unitaires de l'émulation de `CLCE.framework` (essai du C reconstitué), sous SBCL |
+| `sbcl-player.lisp` | tests de l'émulation de la bibliothèque Player et parties de Gerland jouées par `player1`, sous SBCL |
 | `sbcl-banc.lisp` | calcule les cas du banc de la phase 4 sur l'émulation, pour `validation/compare-emulation.js` |
-| `cales/sbcl.lisp` | sous SBCL, ce que LispWorks fournit : `mp` (processus, minuteries) et `capi` (fenêtres, sans effet) |
+| `cales/sbcl.lisp` | sous SBCL, ce que LispWorks fournit : `mp` (processus, minuteries) et `capi` (fenêtres sans effet, interfaces réduites à des classes vides) |
 | `emul/paquets.lisp` | paquets `MIDISHARE` (exports d'origine) et `ANIMOTS` ; `quit` et `lisp-image-name` de LispWorks |
 | `emul/midishare.lisp` | à la place de `0-MidiShare-CFFI.lisp` : noyau MidiShare (section précédente) |
 | `emul/midi-appl-interface.lisp` | à la place de `2-Midi-Appl-Interface.lisp` : texte d'origine, rappels C devenus fonctions Lisp |
 | `emul/score.lisp` | à la place de `4-Midi-Score-Interface.lisp` : fonctions `S…` de `CLCE.framework` (section précédente) |
-| `emul/player.lisp` | à la place de `0-Player.lisp` : bibliothèque Player |
+| `emul/player.lisp` | à la place de `0-Player.lisp` : bibliothèque Player (section précédente) |
+| `emul/restorations.lisp` | `msh-seq-all-duration` et `msh-seq-duration`, perdues, réécrites (section précédente) |
 | `emul/midifile.lisp` | à la place de `0-MidiFile-Interface.lisp` : fichiers MIDI, hors du plan (Gerland n'en lit ni n'en écrit) |
 | `clce/` | les fichiers CLCE de 2013 chargés sans modification (ci-dessous) |
 | `reference/clce-framework/` | le C de `CLCE.framework`, reconstitué d'après le désassemblage i386 : référence de `emul/score.lisp` (voir son README) |
@@ -213,7 +239,7 @@ Prorythme et Gerland sont lus directement dans `source/`, comme pour le portage.
 
 Une fois tout chargé, quelques fonctions restent indéfinies. Elles l'étaient déjà en 2013, ou elles venaient de fichiers que Gerland n'utilise pas :
 
-- `msh-seq-all-duration` et `msh-seq-duration`, appelées par Gerland (`play-sequence`, `start-sequence`) : perdues. Les réécrire est une décision de restauration, à prendre à l'étape 4.
+- `msh-seq-all-duration` et `msh-seq-duration`, appelées par Gerland (`play-sequence`, `start-sequence`, `print-sequence`) : perdues, puis restaurées à l'étape 4 (voir « L'émulation de la bibliothèque Player »).
 - `%null-ptr-p` (`1MidiShare-Tempi.lisp`) : un nom de MCL, remplacé ailleurs par `nullptrp` en 2001. Les conversions de tempo qui l'appellent ne pouvaient pas fonctionner, et Gerland ne les appelle pas.
 - `midi-load`, `midi-save`, `est-nolet?`, `eval-dur-rythme` : fichiers non chargés, inutilisés par Gerland.
 - Dans `place-all-note-off` (Gerland), `ctrl-change` reçoit `:val` au lieu de `:value` : la fonction aurait échoué en 2013. Gerland ne l'appelle pas.
@@ -621,6 +647,7 @@ lisp/
   sbcl-charge.lisp        chargement et vérification sous SBCL (lancé par npm test)
   sbcl-midishare.lisp     tests unitaires de l'émulation de MidiShare (lancés par npm test)
   sbcl-score.lisp         tests unitaires de l'émulation de CLCE.framework (lancés par npm test)
+  sbcl-player.lisp        tests de l'émulation du Player, parties jouées par player1 (lancés par npm test)
   sbcl-banc.lisp          cas du banc de la phase 4 calculés sur l'émulation
   emul/                   émulation de MidiShare, de CLCE.framework et de la bibliothèque Player
   cales/sbcl.lisp         sous SBCL, les paquets mp et capi de LispWorks
@@ -713,7 +740,7 @@ Le portage reproduit le comportement de 2013, y compris ces anomalies probables.
 - **Rationnels et flottants.** Le Lisp calcule en rationnels exacts, le portage en flottants doubles. Les durées restent exactes au tick près grâce à `ticks()`, comme la phase 4 l'a vérifié. Seule exception : les décimales de la séquence 29, qui sont des flottants simple précision en Lisp et donnent jusqu'à 3,6 ms d'écart.
 - **Liste nue dans un rythme.** Une liste qui ne suit pas un symbole de n-olet (`((1 2) 3)`) provoque une erreur ici. En Lisp, elle passait sans erreur mais donnait une durée incohérente.
 - **Pitch-bend.** CLCE envoie un pitch-bend avant chaque note. Le port ne garde que ceux qui changent la valeur du canal, dans l'ordre du temps, ce qui a le même effet. Une note de vélocité 0 n'envoie pas le sien.
-- **Durée d'une partie.** C'est la fin de la dernière note (`score.end`), notes muettes comprises. Les notes en « long staccato » (`stac` de 3 à 8) peuvent résonner au-delà de la fin tirée, comme dans le Lisp. Le `msh-seq-all-duration` d'origine, qui fixait l'enchaînement, n'est pas dans les sources disponibles.
+- **Durée d'une partie.** C'est la fin de la dernière note (`score.end`), notes muettes comprises. Les notes en « long staccato » (`stac` de 3 à 8) peuvent résonner au-delà de la fin tirée, comme dans le Lisp. Le `msh-seq-all-duration` d'origine, qui fixait l'enchaînement, n'est pas dans les sources disponibles. L'émulation Lisp le restaure par la fin de la partition du lecteur, soit 10 à 30 ms de plus que `score.end` par partie. Reprendre cet écart dans le portage serait une décision de restauration, qui n'est pas prise.
 - **Lecteur MidiShare de 2013 non émulé (décision du 25 novembre 2026).** Avant de jouer, `player` (`8Player.lisp`) ramenait les dates de 5 040 à 504 ticks par noire, avec un arrondi qui atteint 1 ms, et raccourcissait chaque note de 2 ticks à 504 par noire, soit environ 4 ms. Le portage joue la partition à 5 040 ticks par noire, avec la durée `floor(dur × stac) − 1` de CLCE. L'écart est inaudible. La phase 4 compare la partition écrite dans `*out*`, pas ce que le lecteur en jouait.
 - **Notes de plus de 65 535 ticks (séquence 12), constat du 2 décembre 2026.** Le champ `dur` d'une note MidiShare a 16 bits. La séquence 12 écrit des notes de 80 639 et 120 959 ticks, soit 16 et 24 noires, réduites modulo 65 536 à 15 103 et 55 423 ticks dans `*out*`. `player` relisait ces durées par `midi-get-field`, sans signe. En 2013, ces notes jouaient donc 3 et 11 noires environ. Le portage et le banc de la phase 4 les jouent en entier. L'émulation (`lisp/`) reproduit la troncature. La reproduire dans le portage serait une décision de restauration, qui n'est pas prise. Sur 20 graines, cela concerne 407 notes.
 - **`seq` en temps renversé.** À `ctime = etime`, `seq` rend NIL au lieu de l'erreur de `nth -1` du Lisp.

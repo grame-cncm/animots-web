@@ -1,17 +1,17 @@
 ;;;; -*- coding: utf-8 -*-
-;;;; Paquets de l'émulation : MIDISHARE et ANIMOTS.
+;;;; Packages of the emulation: MIDISHARE and ANIMOTS.
 ;;;;
-;;;; MIDISHARE remplace le paquet que créait 1-MidiShare/0-MidiShare-CFFI.lisp. Sa liste
-;;;; d'exports est celle de l'original (interface CFFI de Heinrich Taube, LLGPL), reprise telle
-;;;; quelle : les fichiers CLCE conservés y accèdent par (use-package :midishare).
+;;;; MIDISHARE replaces the package created by 1-MidiShare/0-MidiShare-CFFI.lisp. Its export
+;;;; list is the original one (CFFI interface by Heinrich Taube, LLGPL), taken over as is: the
+;;;; CLCE files that are kept access it through (use-package :midishare).
 ;;;;
-;;;; ANIMOTS tient lieu de CL-USER, où LispWorks chargeait CLCE en 2013. Un paquet à part, qui
-;;;; n'utilise que COMMON-LISP, évite les conflits de noms avec les paquets propres à LispWorks
-;;;; ou à SBCL. Deux symboles de COMMON-LISP y sont masqués :
-;;;;  - REVERSE : 1-TimeGenerators.lisp déclare SPECIAL une variable de ce nom, ce que SBCL
-;;;;    refuse pour un symbole de COMMON-LISP. La fonction animots::reverse reste celle de CL.
-;;;;  - RANDOM : pour pouvoir choisir le générateur (décision encore ouverte). Par défaut,
-;;;;    animots::random est celui de l'implémentation, comme en 2013.
+;;;; ANIMOTS stands for CL-USER, where LispWorks loaded CLCE in 2013. A separate package, which
+;;;; uses only COMMON-LISP, avoids name clashes with the packages specific to LispWorks or to
+;;;; SBCL. Two symbols of COMMON-LISP are shadowed there:
+;;;;  - REVERSE: 1-TimeGenerators.lisp declares a variable of that name SPECIAL, which SBCL
+;;;;    refuses for a symbol of COMMON-LISP. The function animots::reverse remains CL's.
+;;;;  - RANDOM: to be able to choose the generator (decision still open). By default,
+;;;;    animots::random is the implementation's, as in 2013.
 
 (defpackage :midishare
   (:use :common-lisp)
@@ -74,34 +74,34 @@
   (:use :common-lisp)
   (:shadow #:random #:reverse))
 
-;;; Deux fonctions de LispWorks que le code de 2013 appelle sans préfixe, parce que CL-USER
-;;; utilise le paquet LISPWORKS : quit (bouton Quitter de Gerland) et lisp-image-name
-;;; (6Enigma.lisp, pour situer les fichiers de la sortie Finale, inutilisée par Gerland).
-;;; LispWorks : on importe les siennes. SBCL : des équivalents.
+;;; Two LispWorks functions that the 2013 code calls without a prefix, because CL-USER uses
+;;; the LISPWORKS package: quit (Quit button of Gerland) and lisp-image-name (6Enigma.lisp, to
+;;; locate the files of the Finale output, unused by Gerland).
+;;; LispWorks: its own are imported. SBCL: equivalents.
 #+lispworks
 (import '(lispworks:quit lispworks:lisp-image-name) :animots)
 
 (in-package :animots)
 
 #+sbcl
-(defun quit (&rest arguments)
-  "Équivalent SBCL de lispworks:quit : quitte l'image."
-  (declare (ignore arguments))
+(defun quit (&rest args)
+  "SBCL equivalent of lispworks:quit: quits the image."
+  (declare (ignore args))
   (sb-ext:exit))
 
 #-lispworks
 (defun lisp-image-name ()
-  "Équivalent SBCL de lispworks:lisp-image-name : un chemin factice, comme dans le banc."
+  "SBCL equivalent of lispworks:lisp-image-name: a dummy path, as in the test bench."
   "/animots/image/Contents/MacOS/Animots")
 
 (defun reverse (seq)
-  "La fonction REVERSE de Common Lisp, sous le nom masqué (voir l'en-tête)."
+  "The Common Lisp function REVERSE, under the shadowed name (see the header)."
   (cl:reverse seq))
 
 (defvar *random* nil
-  "Générateur d'aléa de remplacement : NIL pour celui de l'implémentation, sinon une fonction
-de (n) qui suit le contrat de CL:RANDOM.")
+  "Replacement random generator: NIL for the implementation's, otherwise a function of (n)
+that follows the contract of CL:RANDOM.")
 
 (defun random (n &optional (state *random-state*))
-  "(random n) : entier dans [0, n) si n est entier, flottant sinon, par *RANDOM* s'il est donné."
+  "(random n): integer in [0, n) if n is an integer, float otherwise, through *RANDOM* if it is given."
   (if *random* (funcall *random* n) (cl:random n state)))

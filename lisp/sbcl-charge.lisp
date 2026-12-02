@@ -45,13 +45,13 @@
 (defun jouer-note (clce sym)
   "Envoie par clce, en horloge simulée, une note à la date 10 ; rend la sortie MIDI."
   (let ((sortie '()))
-    (funcall (ms "HORLOGE-SIMULEE") 0)
-    (setf (symbol-value (ms "*SORTIE*"))
+    (funcall (ms "SIMULATED-CLOCK") 0)
+    (setf (symbol-value (ms "*OUTPUT*"))
           (lambda (date port octets) (push (list* date port (coerce octets 'list)) sortie)))
     (funcall (funcall sym "MIDI-SEND") clce
              (funcall (funcall sym "NOTE") :date 10 :pitch 60 :vel 90 :dur 100 :chan 2))
-    (funcall (ms "AVANCER-JUSQUA") 1000)
-    (setf (symbol-value (ms "*SORTIE*")) nil)
+    (funcall (ms "ADVANCE-TO") 1000)
+    (setf (symbol-value (ms "*OUTPUT*")) nil)
     (reverse sortie)))
 
 (defun fonction-differee (clce sym)
@@ -59,10 +59,10 @@
 la tâche de fond (process-events-or-tasks-p) appelée."
   (let ((appelee nil))
     (funcall (funcall sym "MIDI-FUNCALL") clce 1500 (lambda () (setf appelee t)))
-    (funcall (ms "AVANCER-JUSQUA") 1499)
+    (funcall (ms "ADVANCE-TO") 1499)
     (funcall (funcall sym "PROCESS-EVENTS-OR-TASKS-P"))
     (let ((avant appelee))
-      (funcall (ms "AVANCER-JUSQUA") 1500)
+      (funcall (ms "ADVANCE-TO") 1500)
       (funcall (funcall sym "PROCESS-EVENTS-OR-TASKS-P"))
       (and (not avant) appelee))))
 

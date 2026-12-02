@@ -1,12 +1,12 @@
 ;;;; -*- coding: utf-8 -*-
-;;;; Remplace 2-CLCE/0-MidiFile-Interface.lisp (fichiers MIDI de CLCE.framework).
+;;;; Replaces 2-CLCE/0-MidiFile-Interface.lisp (MIDI files of CLCE.framework).
 ;;;;
-;;;; Gerland n'écrit ni ne lit de fichier MIDI : ces fonctions restent des bouchons, hors du
-;;;; plan. Ne sont réels que ce que le chargement de CLCE exécute (clce-framework, appelé par
-;;;; install-clce dans 3-Midi-Appl.lisp), les paramètres et la petite structure MidiFileInfos.
+;;;; Gerland neither writes nor reads any MIDI file: these functions remain stubs, outside the
+;;;; plan. Only what loading CLCE executes is real (clce-framework, called by install-clce in
+;;;; 3-Midi-Appl.lisp), the parameters and the small MidiFileInfos structure.
 ;;;;
-;;;; Comme l'original, ce fichier redéfinit midi-get-version, déjà défini par
-;;;; 2-MidiShare-Extension.lisp : en 2013, elle rendait donc la version des fichiers MIDI.
+;;;; Like the original, this file redefines midi-get-version, already defined by
+;;;; 2-MidiShare-Extension.lisp: in 2013, it therefore returned the version of the MIDI files.
 
 (in-package :animots)
 
@@ -15,7 +15,7 @@
 (defvar *clce-framework* nil)
 
 (defun clce-framework ()
-  "Tenait lieu de chargement de CLCE.framework : il n'y a plus rien à charger."
+  "Stood for loading CLCE.framework: there is nothing left to load."
   (setq *clce-framework* t))
 
 (defparameter clce-midifile0  0)
@@ -45,7 +45,7 @@
 (defparameter clce-MidiFileFormat2 	2)
 
 (defstruct (midifile-infos (:constructor make-midifile-infos ()))
-  "Structure MidiFileInfos du framework : format, définition du temps, résolution, pistes."
+  "MidiFileInfos structure of the framework: format, time definition, resolution, tracks."
   (format 0) (timedef 0) (clicks 0) (tracks 0))
 
 (defun free-midifile-infos (info) (declare (ignore info)) (values))
@@ -62,7 +62,7 @@
 (defun path2unixpath (path)
   path)
 
-(midishare::a-emuler "fichiers MIDI, hors du plan"
+(midishare::to-emulate "fichiers MIDI, hors du plan"
   midi-get-version MidiFilesVersion
   clce-MidiFileSave clce-MidiFileLoad MidiFileCountTracks clce-MidiShareSave clce-MidiShareLoad
   MidiFileOpen MidiFileOpen1 MidiFileCreate MidiFileCreate1 MidiFileClose

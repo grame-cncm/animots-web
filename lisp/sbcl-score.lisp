@@ -62,25 +62,25 @@
 
 (defun avant (s)
   "Événements avant le curseur, du début au curseur."
-  (reverse (loop for e = (partition-prev s) then (midishare::ev-link e) while e collect e)))
+  (reverse (loop for e = (score-rec-prev s) then (midishare::ev-link e) while e collect e)))
 
 (defun apres (s)
   "Événements après le curseur, dans l'ordre."
-  (loop for e = (partition-next s) then (midishare::ev-link e) while e collect e))
+  (loop for e = (score-rec-next s) then (midishare::ev-link e) while e collect e))
 
 (defun texte (s)
   "Partition « date/id … | … (pos=… date=…) », sans bouger le curseur."
   (format nil "~{~A ~}|~{ ~A~} (pos=~D date=~D)"
           (mapcar (lambda (e) (format nil "~D/~D" (midishare::ev-date e) (id e))) (avant s))
           (mapcar (lambda (e) (format nil "~D/~D" (midishare::ev-date e) (id e))) (apres s))
-          (partition-pos s) (partition-date s)))
+          (score-rec-pos s) (score-rec-date s)))
 
 (defun notes (s)
   "Liste « date/id/type[/dur] » d'une partition, du début à la fin."
   (format nil "~{~A~^ ~}"
           (mapcar (lambda (e)
                     (if (= (evtype e) typeNote)
-                        (format nil "~D/~D/note~D" (midishare::ev-date e) (id e) (midishare::duree-c e))
+                        (format nil "~D/~D/note~D" (midishare::ev-date e) (id e) (midishare::c-duration e))
                         (format nil "~D/~D/t~D" (midishare::ev-date e) (id e) (evtype e))))
                   (append (avant s) (apres s)))))
 
@@ -294,9 +294,9 @@ de refnum 255 (que les tests n'emploient pas), est noté « tête » et refusé.
     (SSort s)
     (verifie "SSort de 1, 2, 256, 513 (clé = date aux octets inversés)" (texte s)
              "256/3 1/1 | 513/4 2/2 (pos=2 date=513)")
-    (let ((*tri-i386* nil))
+    (let ((*i386-sort* nil))
       (SSort s)
-      (verifie "SSort de la tranche ppc (*tri-i386* faux) : tri correct" (texte s)
+      (verifie "SSort de la tranche ppc (*i386-sort* faux) : tri correct" (texte s)
                "1/1 2/2 256/3 | 513/4 (pos=3 date=513)"))
 
     (setf s (SNew))

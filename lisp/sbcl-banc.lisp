@@ -82,7 +82,7 @@ core/random.js et dans le banc de la phase 4."
 durée d'une note est celle que lisent MidiShare et le Player : sans signe, sur 16 bits."
   (let ((d (midishare::ev-date e)))
     (case (evtype e)
-      (#.typeNote (list "note" d (pitch e) (midishare::duree-c e) (vel e) (chan e) (port e)))
+      (#.typeNote (list "note" d (pitch e) (midishare::c-duration e) (vel e) (chan e) (port e)))
       (#.typeKeyOn (list "on" d (pitch e) (vel e) (chan e) (port e)))
       (#.typeKeyOff (list "off" d (pitch e) (vel e) (chan e) (port e)))
       (#.typePitchWheel (list "bend" d (bend e) (chan e) (port e)))
@@ -158,5 +158,5 @@ durée d'une note est celle que lisent MidiShare et le Player : sans signe, sur 
              (lancer-cas spec out))
     (format out "]}")
     (terpri out))
-  (format *error-output* "erreurs attrapées par MidiShare émulé : ~D~%" midishare::*erreurs*)
+  (format *error-output* "erreurs attrapées par MidiShare émulé : ~D~%" midishare::*errors*)
   (sb-ext:exit :code 0))

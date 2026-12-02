@@ -1,135 +1,134 @@
 ;;;; -*- coding: utf-8 -*-
-;;;; Émulation de MidiShare en Lisp : remplace 1-MidiShare/0-MidiShare-CFFI.lisp.
+;;;; MidiShare emulated in Lisp: replaces 1-MidiShare/0-MidiShare-CFFI.lisp.
 ;;;;
-;;;; Mêmes noms et mêmes conventions que l'interface CFFI d'origine : un booléen passé à
-;;;; MidiShare vaut -1 ou 0 (un char C), un booléen rendu est un entier où 0 vaut faux, un
-;;;; numéro de référence d'application est un entier, à partir de 1 pour les applications
-;;;; (0 désigne MidiShare lui-même, c'est-à-dire les ports physiques). Le pointeur nul devient
-;;;; NIL.
+;;;; Same names and same conventions as the original CFFI interface: a boolean passed to
+;;;; MidiShare is -1 or 0 (a C char), a boolean returned is an integer where 0 means false, an
+;;;; application reference number is an integer, from 1 for the applications (0 stands for
+;;;; MidiShare itself, that is, the physical ports). The null pointer becomes NIL.
 ;;;;
-;;;; Référence : le source C de MidiShare (GRAME, licence MPL 2.0), et non sa documentation.
-;;;; Chaque fonction cite le fichier C qu'elle suit (src/common/Memory/msEvents.c, msSeq.c,
+;;;; Reference: the C source of MidiShare (GRAME, MPL 2.0 license), not its documentation.
+;;;; Each function cites the C file it follows (src/common/Memory/msEvents.c, msSeq.c,
 ;;;; Kernel/msHandler.c, Sorter/msSorter.c, Clients/msTasks.c, msXmtRcv.c, msConnx.c,
-;;;; msMail.c, et le pilote macOS msMidiInOut.c avec lib/EventToMidiStream.c). La disposition
-;;;; des événements est celle de MidiShare en 2013 sur i386, que déclare l'interface CFFI :
-;;;; une cellule de 16 octets dont la partie info fait 4 octets, avec une durée de note sur
-;;;; 16 bits (short), lue avec son signe.
+;;;; msMail.c, and the macOS driver msMidiInOut.c with lib/EventToMidiStream.c). The event
+;;;; layout is the one of MidiShare in 2013 on i386, as declared by the CFFI interface: a
+;;;; 16-byte cell whose info part is 4 bytes long, with a note duration on 16 bits (short),
+;;;; read as signed.
 ;;;;
-;;;; Temps. MidiShare avance d'un tic par milliseconde. L'émulation n'est réveillée qu'aux
-;;;; dates où il y a quelque chose à faire, mais traite chaque date comme un tic de MidiShare :
-;;;; les événements prêts y sont distribués dans l'ordre du trieur (un événement en retard
-;;;; part au tic suivant, avant ceux qui étaient déjà prévus pour ce tic ; à date égale,
-;;;; l'ordre d'envoi), puis les alarmes de réception sont appelées. Deux horloges :
-;;;;  - réelle (par défaut) : un processus « horloge MidiShare » attend la prochaine date ;
-;;;;  - simulée : rien ne bouge tant qu'on n'appelle pas avancer-jusqua, qui traite tous les
-;;;;    tics jusqu'à la date demandée dans le processus appelant (tests, endurance accélérée).
+;;;; Time. MidiShare advances by one tick per millisecond. The emulation is only woken up at
+;;;; the dates where there is something to do, but it handles each date as a MidiShare tick:
+;;;; the ready events are dispatched there in the sorter's order (a late event goes out at the
+;;;; next tick, before those already due at that tick; at equal dates, in sending order), then
+;;;; the receive alarms are called. Two clocks:
+;;;;  - real (default): a "horloge MidiShare" thread waits for the next date;
+;;;;  - simulated: nothing moves until advance-to is called, which processes every tick up to
+;;;;    the requested date in the calling thread (tests, accelerated endurance).
 ;;;;
-;;;; Sortie. Ce que reçoit MidiShare lui-même (numéro 0) part vers le pilote, comme le faisait
-;;;; le pilote CoreMIDI de MidiShare : chaque événement est traduit en octets MIDI, et une note
-;;;; part en key-on, puis en key-on de vélocité nulle après sa durée. Les octets sont remis à
-;;;; la fonction *sortie* ; sans elle, rien ne sort. Le pilote CoreMIDI de l'étape 5 du plan
-;;;; s'y branchera.
+;;;; Output. What MidiShare itself (number 0) receives goes to the driver, as MidiShare's
+;;;; CoreMIDI driver did: each event is translated into MIDI bytes, and a note goes out as a
+;;;; key-on, then as a key-on with zero velocity after its duration. The bytes are handed to
+;;;; the function *output*; without it, nothing goes out. The CoreMIDI driver of step 5 of the
+;;;; plan will plug in there.
 ;;;;
-;;;; Ce qui reste en bouchon : synchronisation et SMPTE, pilotes et « slots » de MidiShare 1.9.
-;;;; CLCE ne fait que les référencer.
+;;;; What remains stubbed: synchronisation and SMPTE, drivers and "slots" of MidiShare 1.9.
+;;;; CLCE only references them.
 
 (in-package :midishare)
 
-(declaim (ftype function assurer-horloge sortie-pilote duree-c))
+(declaim (ftype function ensure-clock driver-output c-duration))
 
-;;; ------------------------------------------------------------------ outils de l'émulation
+;;; ------------------------------------------------------------------ emulation tools
 
-(defmacro a-emuler (raison &rest noms)
-  "Définit chaque fonction de NOMS comme un bouchon qui signale qu'elle reste à écrire, et pourquoi
-(RAISON, par exemple \"étape 2 du plan\")."
+(defmacro to-emulate (reason &rest names)
+  "Defines each function of NAMES as a stub that signals it remains to be written, and why
+(REASON, for example \"étape 2 du plan\")."
   `(progn
-     ,@(loop for nom in noms
-             collect `(defun ,nom (&rest arguments)
-                        (declare (ignore arguments))
-                        (error "Émulation : ~S n'est pas encore écrit (~A)." ',nom ,raison)))))
+     ,@(loop for name in names
+             collect `(defun ,name (&rest args)
+                        (declare (ignore args))
+                        (error "Émulation : ~S n'est pas encore écrit (~A)." ',name ,reason)))))
 
-(defvar *verrou*
+(defvar *lock*
   #+lispworks (mp:make-lock :name "MidiShare émulé")
   #+sbcl (sb-thread:make-mutex :name "MidiShare émulé")
-  "Verrou de l'émulation. Il remplace le masquage des interruptions de 2013 : l'ordonnanceur
-de l'émulation est un processus à part, qu'il faut exclure, et non une interruption.")
+  "Lock of the emulation. It replaces the interrupt masking of 2013: the scheduler of the
+emulation is a separate thread, which has to be excluded, not an interrupt.")
 
-(defmacro avec-verrou (&body corps)
-  "Exécute CORPS en tenant le verrou de l'émulation, qui peut être repris par le même processus."
-  #+lispworks `(mp:with-lock (*verrou*) ,@corps)
-  #+sbcl `(sb-thread:with-recursive-lock (*verrou*) ,@corps)
-  #-(or lispworks sbcl) `(progn ,@corps))
+(defmacro with-lock-held (&body body)
+  "Runs BODY while holding the emulation lock, which the same thread may take again."
+  #+lispworks `(mp:with-lock (*lock*) ,@body)
+  #+sbcl `(sb-thread:with-recursive-lock (*lock*) ,@body)
+  #-(or lispworks sbcl) `(progn ,@body))
 
 (defvar *signal*
   #+lispworks (mp:make-condition-variable :name "horloge MidiShare")
   #+sbcl (sb-thread:make-waitqueue :name "horloge MidiShare")
-  "Réveille le processus de l'horloge quand une date plus proche est planifiée.")
+  "Wakes up the clock thread when a closer date is scheduled.")
 
-(defun attendre (secondes)
-  "Libère le verrou (tenu une seule fois) et attend un réveil, ou SECONDES (NIL : sans limite)."
-  #+lispworks (mp:condition-variable-wait *signal* *verrou* :timeout secondes)
-  ;; SBCL rend NIL sans reprendre le verrou quand le délai expire : on le reprend alors.
-  #+sbcl (unless (sb-thread:condition-wait *signal* *verrou* :timeout secondes)
-           (unless (sb-thread:holding-mutex-p *verrou*)
-             (sb-thread:grab-mutex *verrou*)))
-  #-(or lispworks sbcl) (declare (ignore secondes)))
+(defun wait-signal (seconds)
+  "Releases the lock (held only once) and waits for a wake-up, or SECONDS (NIL: no limit)."
+  #+lispworks (mp:condition-variable-wait *signal* *lock* :timeout seconds)
+  ;; SBCL returns NIL without taking the lock back when the timeout expires: take it back then.
+  #+sbcl (unless (sb-thread:condition-wait *signal* *lock* :timeout seconds)
+           (unless (sb-thread:holding-mutex-p *lock*)
+             (sb-thread:grab-mutex *lock*)))
+  #-(or lispworks sbcl) (declare (ignore seconds)))
 
-(defun reveiller ()
-  "Réveille le processus de l'horloge (appelé en tenant le verrou)."
+(defun wake-clock ()
+  "Wakes up the clock thread (called while holding the lock)."
   #+lispworks (mp:condition-variable-signal *signal*)
   #+sbcl (sb-thread:condition-notify *signal*))
 
-(defun lancer-fil (nom fonction)
-  "Lance FONCTION dans un nouveau processus nommé NOM."
-  #+lispworks (mp:process-run-function nom '() fonction)
-  #+sbcl (sb-thread:make-thread fonction :name nom)
-  #-(or lispworks sbcl) (error "Pas de processus dans cette implémentation (~A)." nom))
+(defun start-thread (name function)
+  "Runs FUNCTION in a new thread named NAME."
+  #+lispworks (mp:process-run-function name '() function)
+  #+sbcl (sb-thread:make-thread function :name name)
+  #-(or lispworks sbcl) (error "Pas de processus dans cette implémentation (~A)." name))
 
-(defun attendre-fin-fil (fil)
-  "Attend la fin du processus FIL."
-  #+lispworks (loop while (mp:process-alive-p fil) do (sleep 0.005))
-  #+sbcl (sb-thread:join-thread fil :default nil)
-  #-(or lispworks sbcl) fil)
+(defun join-thread (thread)
+  "Waits for the end of THREAD."
+  #+lispworks (loop while (mp:process-alive-p thread) do (sleep 0.005))
+  #+sbcl (sb-thread:join-thread thread :default nil)
+  #-(or lispworks sbcl) thread)
 
-(defun vrai-p (s)
-  "Un booléen passé à MidiShare : -1, 1 ou T sont vrais, 0 et NIL faux."
+(defun true-p (s)
+  "A boolean passed to MidiShare: -1, 1 or T are true, 0 and NIL false."
   (not (or (null s) (eql s 0))))
 
-(defun booleen (x)
-  "Un booléen rendu par MidiShare : 1 ou 0."
+(defun c-boolean (x)
+  "A boolean returned by MidiShare: 1 or 0."
   (if x 1 0))
 
-(defun octet (v)
-  "V tronqué à un octet, comme une affectation C à un champ Byte. V doit être un entier."
+(defun byte8 (v)
+  "V truncated to one byte, like a C assignment to a Byte field. V must be an integer."
   (ldb (byte 8 0) v))
 
 (defun s16 (u)
-  "L'entier sans signe U de 16 bits lu comme un short C."
+  "The 16-bit unsigned integer U read as a C short."
   (if (>= u #x8000) (- u #x10000) u))
 
 (defun s32 (u)
-  "L'entier sans signe U de 32 bits lu comme un long C de i386."
+  "The 32-bit unsigned integer U read as an i386 C long."
   (if (>= u #x80000000) (- u #x100000000) u))
 
-(defvar *journal* *error-output*
-  "Flux des messages de l'émulation (erreurs attrapées dans l'horloge).")
+(defvar *log* *error-output*
+  "Stream for the emulation's messages (errors caught in the clock).")
 
-(defvar *erreurs* 0
-  "Nombre d'erreurs attrapées dans une tâche, une alarme ou le pilote depuis le chargement.")
+(defvar *errors* 0
+  "Number of errors caught in a task, an alarm or the driver since loading.")
 
-(defun proteger (contexte fonction &rest arguments)
-  "Appelle FONCTION sur ARGUMENTS. Une erreur est attrapée, comptée et signalée (« ATTENTION »)
-au lieu d'arrêter l'horloge : en 2013, une erreur Lisp dans un rappel C était de même rattrapée
+(defun guarded-call (context function &rest args)
+  "Calls FUNCTION on ARGS. An error is caught, counted and reported (\"ATTENTION\") instead of
+stopping the clock: in 2013, a Lisp error in a C callback was caught in the same way
 (midishare-callback)."
-  (handler-case (apply fonction arguments)
+  (handler-case (apply function args)
     (error (c)
-      (incf *erreurs*)
+      (incf *errors*)
       (ignore-errors
-       (format *journal* "~&;; ATTENTION MidiShare émulé : erreur dans ~A : ~A~%" contexte c)
-       (force-output *journal*))
+       (format *log* "~&;; ATTENTION MidiShare émulé : erreur dans ~A : ~A~%" context c)
+       (force-output *log*))
       nil)))
 
-;;; ------------------------------------------------------------------ constantes (d'origine)
+;;; ------------------------------------------------------------------ constants (original)
 
 ;;; Constant definitions for every type of MidiShare event
 
@@ -217,12 +216,12 @@ au lieu d'arrêter l'horloge : en 2013, une erreur Lisp dans un rappel C était 
 (defconstant MIDIChgSlotConnect 15)
 (defconstant MIDIChgSlotName    16)
 
-;;; ------------------------------------------------------------------ MidiShare présent
+;;; ------------------------------------------------------------------ MidiShare present
 
-(defvar *midishare* nil "Vrai une fois MidiShare « chargé » (midishare-framework).")
+(defvar *midishare* nil "True once MidiShare is \"loaded\" (midishare-framework).")
 
 (defun midishare-framework ()
-  "Tenait lieu de chargement de la bibliothèque MidiShare : il n'y a plus rien à charger."
+  "Stood for loading the MidiShare library: there is nothing left to load."
   (setq *midishare* t))
 
 (defun MidiShare ()
@@ -230,121 +229,120 @@ au lieu d'arrêter l'horloge : en 2013, une erreur Lisp dans un rappel C était 
   (if (null *midishare*) 0 1))
 
 (defun MidiGetVersion ()
-  "Version de MidiShare émulée, en centièmes (186 = 1.86, dernière version de 2013)."
+  "Emulated MidiShare version, in hundredths (186 = 1.86, the last version of 2013)."
   186)
 
 (defun nullptrp (x)
-  "Le pointeur nul de l'émulation est NIL."
+  "The null pointer of the emulation is NIL."
   (null x))
 
 (defun nullptr ()
-  "Le pointeur nul de l'émulation est NIL."
+  "The null pointer of the emulation is NIL."
   nil)
 
-;;; ------------------------------------------------------------------ mémoire
+;;; ------------------------------------------------------------------ memory
 
-;;; Le ramasse-miettes de Lisp tient lieu de la mémoire de cellules de MidiShare. Les
-;;; fonctions qui la mesurent rendent une grande quantité constante, pour que les tests de
-;;; place (open-play-session : MidiFreeSpace <= 100000 → MidiGrowSpace) ne fassent rien.
-;;; Libérer une cellule ne fait rien : elle est récupérée quand plus rien ne la désigne.
+;;; The Lisp garbage collector stands for MidiShare's cell memory. The functions that measure
+;;; it return a large constant amount, so that the space checks (open-play-session:
+;;; MidiFreeSpace <= 100000 → MidiGrowSpace) do nothing. Freeing a cell does nothing: it is
+;;; reclaimed when nothing refers to it any more.
 
-(defconstant +cellules+ 10000000 "Nombre de cellules annoncé par l'émulation.")
+(defconstant +cells+ 10000000 "Number of cells announced by the emulation.")
 
-(defun MidiFreeSpace () "Amount of free MidiShare cells" +cellules+)
-(defun MidiTotalSpace () "Total amount of cells" +cellules+)
-(defun MidiGrowSpace (n) "Rend le nombre de cellules ajoutées, ici N sans rien faire." n)
+(defun MidiFreeSpace () "Amount of free MidiShare cells" +cells+)
+(defun MidiTotalSpace () "Total amount of cells" +cells+)
+(defun MidiGrowSpace (n) "Returns the number of cells added: here N, doing nothing." n)
 
-;;; ------------------------------------------------------------------ événements
+;;; ------------------------------------------------------------------ events
 
-;;; Une cellule TMidiEv : link, date (unsigned long), evType, refNum, port, chan (des octets),
-;;; puis info, 4 octets que chaque type lit à sa façon (union C, petit-boutiste sur i386) :
-;;; pitch et vel aux octets 0 et 1, dur aux octets 2 et 3, deux shorts pour les
-;;; paramètres 14 bits, un long pour le tempo. Les événements longs (sysex, textes) rangent
-;;; leurs octets dans un vecteur extensible (EXT), à la place de la chaîne de cellules de
-;;; MidiShare. Les événements privés et les tâches y rangent leurs 4 valeurs.
+;;; A TMidiEv cell: link, date (unsigned long), evType, refNum, port, chan (bytes), then info,
+;;; 4 bytes that each type reads in its own way (C union, little-endian on i386): pitch and
+;;; vel at bytes 0 and 1, dur at bytes 2 and 3, two shorts for the 14-bit parameters, a long
+;;; for the tempo. Long events (sysex, texts) store their bytes in an adjustable vector (EXT),
+;;; instead of MidiShare's chain of cells. Private events and tasks store their 4 values there.
 ;;;
-;;; La durée d'une note est un unsigned short dans le C de MidiShare (MidiShare.h, msEvents.c),
-;;; que MidiShare, son pilote et le Player lisent sans signe (0 à 65 535). L'interface CFFI de
-;;; 2013 la déclarait :short : l'accesseur Lisp dur la lit donc avec son signe (40 000 donne
-;;; -25 536). Les deux lectures portent sur les mêmes 16 bits.
+;;; The duration of a note is an unsigned short in MidiShare's C (MidiShare.h, msEvents.c),
+;;; which MidiShare, its driver and the Player read as unsigned (0 to 65,535). The 2013 CFFI
+;;; interface declared it :short: the Lisp accessor dur therefore reads it as signed (40,000
+;;; gives -25,536). Both readings concern the same 16 bits.
 
-(deftype octet () '(unsigned-byte 8))
+(deftype byte8 () '(unsigned-byte 8))
 
-(defstruct (ev (:constructor %nouvel-ev (type)) (:copier %copier-ev))
-  "Événement MidiShare."
+(defstruct (ev (:constructor %new-ev (type)) (:copier %copy-ev))
+  "MidiShare event."
   (link nil)
   (date 0)
   (type 0)
   (refnum #xff)
   (port 0)
   (chan 0)
-  (info (make-array 4 :element-type 'octet :initial-element 0))
+  (info (make-array 4 :element-type 'byte8 :initial-element 0))
   (ext nil))
 
-(defmethod print-object ((e ev) flux)
-  (print-unreadable-object (e flux)
-    (format flux "MidiEv type ~D date ~D port ~D chan ~D info ~{~D~^ ~}"
+(defmethod print-object ((e ev) stream)
+  (print-unreadable-object (e stream)
+    (format stream "MidiEv type ~D date ~D port ~D chan ~D info ~{~D~^ ~}"
             (ev-type e) (ev-date e) (ev-port e) (ev-chan e) (coerce (ev-info e) 'list))))
 
 (defun allocation (type)
-  "Allocation d'un événement de type TYPE (tables InitNewEvMth de msEvents.c) : :petit (une
-cellule), :long (cellule et données extensibles), :prive (cellule et 4 valeurs), NIL pour un
-type réservé, que MidiNewEv refuse."
-  (cond ((<= type typeReset) :petit)
+  "Allocation of an event of type TYPE (InitNewEvMth tables of msEvents.c): :small (one cell),
+:long (cell and adjustable data), :private (cell and 4 values), NIL for a reserved type, which
+MidiNewEv refuses."
+  (cond ((<= type typeReset) :small)
         ((<= type typeStream) :long)
-        ((<= type typeDProcess) :prive)
-        ((<= type typeSeqNum) :petit)
+        ((<= type typeDProcess) :private)
+        ((<= type typeSeqNum) :small)
         ((<= type typeCuePoint) :long)
         ((= type typeSpecific) :long)
-        ((<= type typeApplAlarm) :petit)
+        ((<= type typeApplAlarm) :small)
         ((< type typedead) nil)
-        (t :prive)))
+        (t :private)))
 
-(defun genre-champs (type)
-  "Façon dont les champs d'un événement de type TYPE sont lus et écrits (tables InitSetFieldMth
-et InitGetFieldMth de msEvents.c)."
-  (cond ((<= type typeReset) :petit)
+(defun field-kind (type)
+  "How the fields of an event of type TYPE are read and written (InitSetFieldMth and
+InitGetFieldMth tables of msEvents.c)."
+  (cond ((<= type typeReset) :small)
         ((<= type typeStream) :long)
-        ((<= type typeDProcess) :prive)
-        ((= type typeQFrame) :petit)
+        ((<= type typeDProcess) :private)
+        ((= type typeQFrame) :small)
         ((<= type typeSeqNum) :p16)
         ((<= type typeCuePoint) :long)
-        ((<= type typeEndTrack) :petit)
+        ((<= type typeEndTrack) :small)
         ((= type typeTempo) :tempo)
         ((= type typeSMPTEOffset) :smpte)
-        ((= type typeTimeSign) :mesure)
-        ((= type typeKeySign) :tonalite)
+        ((= type typeTimeSign) :time-sign)
+        ((= type typeKeySign) :key-sign)
         ((= type typeSpecific) :long)
-        ((= type typePortPrefix) :petit)
-        ((= type typeRcvAlarm) :indefini)
+        ((= type typePortPrefix) :small)
+        ((= type typeRcvAlarm) :undefined)
         ((= type typeApplAlarm) :tempo)
-        ((< type typedead) :indefini)
-        (t :prive)))
+        ((< type typedead) :undefined)
+        (t :private)))
 
 (defun MidiNewEv (typeNum)
   "Allocate a new MidiEvent"
-  (let* ((type (octet typeNum))
-         (genre (allocation type)))
-    (when genre
-      (let ((e (%nouvel-ev type)))
-        (case genre
-          (:long (setf (ev-ext e) (make-array 0 :element-type 'octet :adjustable t :fill-pointer 0)))
-          (:prive (setf (ev-ext e) (make-array 4 :initial-element 0))))
+  (let* ((type (byte8 typeNum))
+         (kind (allocation type)))
+    (when kind
+      (let ((e (%new-ev type)))
+        (case kind
+          (:long (setf (ev-ext e) (make-array 0 :element-type 'byte8 :adjustable t :fill-pointer 0)))
+          (:private (setf (ev-ext e) (make-array 4 :initial-element 0))))
         e))))
 
 (defun MidiCopyEv (ev)
   "Duplicate a MidiEvent"
   (when (and ev (allocation (ev-type ev)))
-    (let ((copie (%copier-ev ev))
+    (let ((copy (%copy-ev ev))
           (ext (ev-ext ev)))
-      (setf (ev-info copie) (copy-seq (ev-info ev)))
+      (setf (ev-info copy) (copy-seq (ev-info ev)))
       (when ext
-        (setf (ev-ext copie)
+        (setf (ev-ext copy)
               (if (array-has-fill-pointer-p ext)
-                  (make-array (length ext) :element-type 'octet :adjustable t
+                  (make-array (length ext) :element-type 'byte8 :adjustable t
                                            :fill-pointer (length ext) :initial-contents ext)
                   (copy-seq ext))))
-      copie)))
+      copy)))
 
 (defun MidiFreeEv (ev)
   "Free a MidiEvent"
@@ -353,42 +351,42 @@ et InitGetFieldMth de msEvents.c)."
 
 (defun MidiNewCell ()
   "Allocate a basic Cell"
-  (%nouvel-ev 0))
+  (%new-ev 0))
 
 (defun MidiFreeCell (cell)
   "Delete a basic Cell"
   (declare (ignore cell))
   (values))
 
-;;; ------------------------------------------------------------------ champs (msEvents.c)
+;;; ------------------------------------------------------------------ fields (msEvents.c)
 
 (defun info-16 (e i)
-  "Le I-ième short de la partie info de E (octets 2I et 2I+1)."
+  "The I-th short of the info part of E (bytes 2I and 2I+1)."
   (let ((d (ev-info e)))
     (s16 (logior (aref d (* 2 i)) (ash (aref d (1+ (* 2 i))) 8)))))
 
-(defun poser-info-16 (e i v)
-  "Écrit V, tronqué à 16 bits, dans le I-ième short de la partie info de E."
+(defun set-info-16 (e i v)
+  "Writes V, truncated to 16 bits, into the I-th short of the info part of E."
   (let ((d (ev-info e)) (u (ldb (byte 16 0) v)))
     (setf (aref d (* 2 i)) (ldb (byte 8 0) u)
           (aref d (1+ (* 2 i))) (ldb (byte 8 8) u))))
 
 (defun info-32 (e)
-  "La partie info de E lue comme un unsigned long."
+  "The info part of E read as an unsigned long."
   (let ((d (ev-info e)))
     (logior (aref d 0) (ash (aref d 1) 8) (ash (aref d 2) 16) (ash (aref d 3) 24))))
 
-(defun poser-info-32 (e v)
-  "Écrit V, tronqué à 32 bits, dans la partie info de E."
+(defun set-info-32 (e v)
+  "Writes V, truncated to 32 bits, into the info part of E."
   (let ((d (ev-info e)) (u (ldb (byte 32 0) v)))
     (dotimes (i 4) (setf (aref d i) (ldb (byte 8 (* 8 i)) u)))))
 
-(defparameter +masques-smpte+ #(#x06000000 #x1F000000 #x00FC0000 #x0003F000 #x00000F80 #x0000007F)
-  "smpteMask de msEvents.c.")
-(defparameter +decalages-smpte+ #(29 24 18 12 7 0) "smpteShft de msEvents.c.")
+(defparameter +smpte-masks+ #(#x06000000 #x1F000000 #x00FC0000 #x0003F000 #x00000F80 #x0000007F)
+  "smpteMask of msEvents.c.")
+(defparameter +smpte-shifts+ #(29 24 18 12 7 0) "smpteShft of msEvents.c.")
 
-(defun nombre-champs (e)
-  "Nombre de champs de E (table InitCountFieldsMth de msEvents.c)."
+(defun field-count (e)
+  "Number of fields of E (InitCountFieldsMth table of msEvents.c)."
   (let ((type (ev-type e)))
     (cond ((= type typeNote) 3)
           ((<= type typeCtrlChange) 2)
@@ -416,65 +414,66 @@ et InitGetFieldMth de msEvents.c)."
 
 (defun MidiCountFields (ev)
   "The number of fields of a MidiEvent"
-  (if ev (nombre-champs ev) 0))
+  (if ev (field-count ev) 0))
 
 (defun MidiSetField (ev f v)
-  "Set a field of a MidiEvent. Un index hors des champs du type est ignoré, comme dans MidiShare."
+  "Set a field of a MidiEvent. An index outside the fields of the type is ignored, as in
+MidiShare."
   (when ev
     (let ((d (ev-info ev)) (ext (ev-ext ev)))
-      (ecase (genre-champs (ev-type ev))
-        (:petit (cond ((<= 0 f 1) (setf (aref d f) (octet v)))
-                      ((= f 2) (poser-info-16 ev 1 v))))
-        (:p16 (when (<= 0 f 1) (poser-info-16 ev f v)))
-        (:tempo (when (= f 0) (poser-info-32 ev v)))
-        ;; SetFSMPTEOffset ajoute les bits par un OU, sans effacer les anciens.
+      (ecase (field-kind (ev-type ev))
+        (:small (cond ((<= 0 f 1) (setf (aref d f) (byte8 v)))
+                      ((= f 2) (set-info-16 ev 1 v))))
+        (:p16 (when (<= 0 f 1) (set-info-16 ev f v)))
+        (:tempo (when (= f 0) (set-info-32 ev v)))
+        ;; SetFSMPTEOffset adds the bits with an OR, without clearing the old ones.
         (:smpte (when (<= 0 f 5)
-                  (poser-info-32 ev (logior (info-32 ev)
-                                            (logand (ash v (aref +decalages-smpte+ f))
-                                                    (aref +masques-smpte+ f))))))
-        (:mesure (when (<= 0 f 3) (setf (aref d f) (octet v))))
-        (:tonalite (when (<= 0 f 1) (setf (aref d f) (octet v))))
-        (:long (when (and (<= 0 f) (< f (length ext))) (setf (aref ext f) (octet v))))
-        (:prive (when (<= 0 f 3) (setf (aref ext f) v)))
-        (:indefini nil))))
+                  (set-info-32 ev (logior (info-32 ev)
+                                          (logand (ash v (aref +smpte-shifts+ f))
+                                                  (aref +smpte-masks+ f))))))
+        (:time-sign (when (<= 0 f 3) (setf (aref d f) (byte8 v))))
+        (:key-sign (when (<= 0 f 1) (setf (aref d f) (byte8 v))))
+        (:long (when (and (<= 0 f) (< f (length ext))) (setf (aref ext f) (byte8 v))))
+        (:private (when (<= 0 f 3) (setf (aref ext f) v)))
+        (:undefined nil))))
   (values))
 
 (defun MidiGetField (ev f)
-  "Get a field of a MidiEvent. Un index hors des champs du type rend 0, sauf pour un petit
-événement, où tout index à partir de 2 rend la durée (GetFSmallEv)."
+  "Get a field of a MidiEvent. An index outside the fields of the type returns 0, except for a
+small event, where any index from 2 on returns the duration (GetFSmallEv)."
   (if (null ev)
       0
       (let ((d (ev-info ev)) (ext (ev-ext ev)))
-        (ecase (genre-champs (ev-type ev))
-          (:petit (if (<= 0 f 1) (aref d f) (duree-c ev)))
+        (ecase (field-kind (ev-type ev))
+          (:small (if (<= 0 f 1) (aref d f) (c-duration ev)))
           (:p16 (if (<= 0 f 1) (info-16 ev f) 0))
           (:tempo (s32 (info-32 ev)))
           (:smpte (if (<= 0 f 5)
-                      (ash (logand (info-32 ev) (aref +masques-smpte+ f)) (- (aref +decalages-smpte+ f)))
+                      (ash (logand (info-32 ev) (aref +smpte-masks+ f)) (- (aref +smpte-shifts+ f)))
                       0))
-          (:mesure (if (<= 0 f 3) (aref d f) 0))
-          (:tonalite (if (<= 0 f 1) (aref d f) 0))
+          (:time-sign (if (<= 0 f 3) (aref d f) 0))
+          (:key-sign (if (<= 0 f 1) (aref d f) 0))
           (:long (if (and (<= 0 f) (< f (length ext))) (aref ext f) 0))
-          (:prive (if (<= 0 f 3) (aref ext f) 0))
-          (:indefini 0)))))
+          (:private (if (<= 0 f 3) (aref ext f) 0))
+          (:undefined 0)))))
 
 (defun MidiAddField (ev val)
   "Append a field to a MidiEvent (only for sysex and stream)"
-  (when (and ev (eq (genre-champs (ev-type ev)) :long))
-    (vector-push-extend (octet val) (ev-ext ev)))
+  (when (and ev (eq (field-kind (ev-type ev)) :long))
+    (vector-push-extend (byte8 val) (ev-ext ev)))
   (values))
 
-;;; ------------------------------------------------------------------ accesseurs (d'origine)
+;;; ------------------------------------------------------------------ accessors (original)
 
-;;; Mêmes fonctions que l'interface CFFI : (date e) lit, (date e d) écrit et rend d. Comme
-;;; dans l'original, les accesseurs qui écrivent avec (if v …) ne peuvent pas écrire NIL, et
-;;; ceux qui lisent la structure C directement (pitch, vel, dur…) ignorent le type.
+;;; Same functions as the CFFI interface: (date e) reads, (date e d) writes and returns d. As
+;;; in the original, the accessors that write with (if v …) cannot write NIL, and those that
+;;; read the C structure directly (pitch, vel, dur…) ignore the type.
 
-(defmacro accesseur (nom doc lecture ecriture)
-  "Définit NOM, qui lit par LECTURE, ou écrit V par ECRITURE puis rend V."
-  `(defun ,nom (e &optional v)
+(defmacro define-accessor (name doc reader writer)
+  "Defines NAME, which reads with READER, or writes V with WRITER and then returns V."
+  `(defun ,name (e &optional v)
      ,doc
-     (if v (progn ,ecriture v) ,lecture)))
+     (if v (progn ,writer v) ,reader)))
 
 ;;; Functions common to every type of event
 
@@ -482,16 +481,16 @@ et InitGetFieldMth de msEvents.c)."
   "read or set the link of an event"
   (if d? (setf (ev-link e) d) (ev-link e)))
 
-(accesseur date "read or set the date of an event"
+(define-accessor date "read or set the date of an event"
   (ev-date e) (setf (ev-date e) (ldb (byte 32 0) v)))
-(accesseur evtype "read.set the type of an event. Be careful"
-  (ev-type e) (setf (ev-type e) (octet v)))
-(accesseur ref "read or set the reference number of an event"
-  (ev-refnum e) (setf (ev-refnum e) (octet v)))
-(accesseur port "read or set the port number of an event"
-  (ev-port e) (setf (ev-port e) (octet v)))
-(accesseur chan "read or set the chan number of an event"
-  (ev-chan e) (setf (ev-chan e) (octet v)))
+(define-accessor evtype "read.set the type of an event. Be careful"
+  (ev-type e) (setf (ev-type e) (byte8 v)))
+(define-accessor ref "read or set the reference number of an event"
+  (ev-refnum e) (setf (ev-refnum e) (byte8 v)))
+(define-accessor port "read or set the port number of an event"
+  (ev-port e) (setf (ev-port e) (byte8 v)))
+(define-accessor chan "read or set the chan number of an event"
+  (ev-chan e) (setf (ev-chan e) (byte8 v)))
 
 (defun field (e &optional f v)
   "give the number of fields or read/set a field of an event"
@@ -510,40 +509,40 @@ et InitGetFieldMth de msEvents.c)."
 
 ;;; Specific to typeNote events
 
-(accesseur pitch "read or set the pitch of an event"
-  (aref (ev-info e) 0) (setf (aref (ev-info e) 0) (octet v)))
-(accesseur vel "read or set the velocity of an event"
-  (aref (ev-info e) 1) (setf (aref (ev-info e) 1) (octet v)))
-(accesseur dur "read or set the duration of an event (lue avec son signe, comme le :short de
-l'interface CFFI)"
-  (info-16 e 1) (poser-info-16 e 1 v))
+(define-accessor pitch "read or set the pitch of an event"
+  (aref (ev-info e) 0) (setf (aref (ev-info e) 0) (byte8 v)))
+(define-accessor vel "read or set the velocity of an event"
+  (aref (ev-info e) 1) (setf (aref (ev-info e) 1) (byte8 v)))
+(define-accessor dur "read or set the duration of an event (read as signed, like the :short
+of the CFFI interface)"
+  (info-16 e 1) (set-info-16 e 1 v))
 
-(defun duree-c (e)
-  "La durée de la note E telle que la lit le C de MidiShare : unsigned short, 0 à 65 535."
+(defun c-duration (e)
+  "The duration of note E as MidiShare's C reads it: unsigned short, 0 to 65,535."
   (ldb (byte 16 0) (info-16 e 1)))
 
 ;;; Specific to other types of events
 
 (defun linkSE (e &optional (d nil d?))
-  "read or set the link of an SEXevent (ici, le vecteur de ses octets)"
+  "read or set the link of an SEXevent (here, the vector of its bytes)"
   (if d? (setf (ev-ext e) d) (ev-ext e)))
 
 (defun linkST (e &optional (d nil d?))
-  "read or set the link of an STevent (ici, le vecteur de ses 4 valeurs)"
+  "read or set the link of an STevent (here, the vector of its 4 values)"
   (if d? (setf (ev-ext e) d) (ev-ext e)))
 
-(accesseur kpress "Pression d'une touche (octet vel)."
-  (aref (ev-info e) 1) (setf (aref (ev-info e) 1) (octet v)))
-(accesseur ctrl "Numéro de contrôleur (champ 0)." (MidiGetField e 0) (MidiSetField e 0 v))
-(accesseur param "Numéro de paramètre (champ 0)." (MidiGetField e 0) (MidiSetField e 0 v))
-(accesseur num "Numéro de séquence (champ 0)." (MidiGetField e 0) (MidiSetField e 0 v))
-(accesseur prefix "Préfixe de canal ou de port (champ 0)." (MidiGetField e 0) (MidiSetField e 0 v))
-(accesseur tempo "Tempo, en microsecondes par noire (champ 0)." (MidiGetField e 0) (MidiSetField e 0 v))
-(accesseur seconds "Secondes d'un décalage SMPTE (champ 0)." (MidiGetField e 0) (MidiSetField e 0 v))
-(accesseur subframes "Sous-images d'un décalage SMPTE (champ 1)." (MidiGetField e 1) (MidiSetField e 1 v))
-(accesseur valint "Valeur (champ 1)." (MidiGetField e 1) (MidiSetField e 1 v))
-(accesseur pgm "Numéro de programme (octet pitch)."
-  (aref (ev-info e) 0) (setf (aref (ev-info e) 0) (octet v)))
+(define-accessor kpress "Key pressure (vel byte)."
+  (aref (ev-info e) 1) (setf (aref (ev-info e) 1) (byte8 v)))
+(define-accessor ctrl "Controller number (field 0)." (MidiGetField e 0) (MidiSetField e 0 v))
+(define-accessor param "Parameter number (field 0)." (MidiGetField e 0) (MidiSetField e 0 v))
+(define-accessor num "Sequence number (field 0)." (MidiGetField e 0) (MidiSetField e 0 v))
+(define-accessor prefix "Channel or port prefix (field 0)." (MidiGetField e 0) (MidiSetField e 0 v))
+(define-accessor tempo "Tempo, in microseconds per quarter note (field 0)." (MidiGetField e 0) (MidiSetField e 0 v))
+(define-accessor seconds "Seconds of an SMPTE offset (field 0)." (MidiGetField e 0) (MidiSetField e 0 v))
+(define-accessor subframes "Subframes of an SMPTE offset (field 1)." (MidiGetField e 1) (MidiSetField e 1 v))
+(define-accessor valint "Value (field 1)." (MidiGetField e 1) (MidiSetField e 1 v))
+(define-accessor pgm "Program number (pitch byte)."
+  (aref (ev-info e) 0) (setf (aref (ev-info e) 0) (byte8 v)))
 
 (defun bend (e &optional v)
   "read or set the bend value of an event"
@@ -554,18 +553,18 @@ l'interface CFFI)"
     (- (+ (pitch e) (* 128 (vel e))) 8192)))
 
 (defun clk (e &optional v)
-  "Position d'un song position, en horloges MIDI."
+  "Position of a song position, in MIDI clocks."
   (if v
     (multiple-value-bind (ms7b ls7b) (floor (round (/ v 6)) 128)
       (pitch e ls7b)
       (vel e ms7b))
     (* 6 (+ (pitch e) (* 128 (vel e))))))
 
-(accesseur song "Numéro de morceau (octet pitch)."
-  (aref (ev-info e) 0) (setf (aref (ev-info e) 0) (octet v)))
+(define-accessor song "Song number (pitch byte)."
+  (aref (ev-info e) 0) (setf (aref (ev-info e) 0) (byte8 v)))
 
 (defun fields (e &optional v)
-  "Lit tous les champs de E, ou ajoute les champs de la liste V."
+  "Reads all the fields of E, or appends the fields of the list V."
   (if v
     (let ((e e)) (mapc #'(lambda (f) (MidiAddField e f)) v))
     (let (l (e e))
@@ -573,23 +572,23 @@ l'interface CFFI)"
         (push (MidiGetField e i) l)) (nreverse l))))
 
 (defun text (e &optional s)
-  "Lit le texte de E, ou ajoute les caractères de S."
+  "Reads the text of E, or appends the characters of S."
   (if s
     (fields e (map 'list #'char-code s))
     (map 'string #'code-char (fields e))))
 
-(accesseur fmsg "Type d'un quarter frame (octet pitch)."
-  (aref (ev-info e) 0) (setf (aref (ev-info e) 0) (octet v)))
-(accesseur fcount "Valeur d'un quarter frame (octet vel)."
-  (aref (ev-info e) 1) (setf (aref (ev-info e) 1) (octet v)))
-(accesseur tsnum "Numérateur d'une mesure (champ 0)." (MidiGetField e 0) (MidiSetField e 0 v))
-(accesseur tsdenom "Dénominateur d'une mesure (champ 1)." (MidiGetField e 1) (MidiSetField e 1 v))
-(accesseur tsclick "Horloges par clic (champ 2)." (MidiGetField e 2) (MidiSetField e 2 v))
-(accesseur tsquarter "Triples croches par noire (champ 3)." (MidiGetField e 3) (MidiSetField e 3 v))
-(accesseur alteration "Altérations d'une armure (champ 0)." (MidiGetField e 0) (MidiSetField e 0 v))
+(define-accessor fmsg "Type of a quarter frame (pitch byte)."
+  (aref (ev-info e) 0) (setf (aref (ev-info e) 0) (byte8 v)))
+(define-accessor fcount "Value of a quarter frame (vel byte)."
+  (aref (ev-info e) 1) (setf (aref (ev-info e) 1) (byte8 v)))
+(define-accessor tsnum "Numerator of a time signature (field 0)." (MidiGetField e 0) (MidiSetField e 0 v))
+(define-accessor tsdenom "Denominator of a time signature (field 1)." (MidiGetField e 1) (MidiSetField e 1 v))
+(define-accessor tsclick "Clocks per click (field 2)." (MidiGetField e 2) (MidiSetField e 2 v))
+(define-accessor tsquarter "Thirty-second notes per quarter note (field 3)." (MidiGetField e 3) (MidiSetField e 3 v))
+(define-accessor alteration "Accidentals of a key signature (field 0)." (MidiGetField e 0) (MidiSetField e 0 v))
 
 (defun minor-scale (e &optional v)
-  "Mode mineur d'une armure (champ 1). Comme dans l'original, on ne peut pas écrire faux."
+  "Minor mode of a key signature (field 1). As in the original, false cannot be written."
   (if v
     (MidiSetField e 1 (if v 1 0))
     (= 1 (MidiGetField e 1))))
@@ -600,16 +599,16 @@ l'interface CFFI)"
     (error "info: Attempt to setf an aggregate slot (midiEv.info)")
     (ev-info e)))
 
-;;; ------------------------------------------------------------------ séquences (msSeq.c)
+;;; ------------------------------------------------------------------ sequences (msSeq.c)
 
 (defstruct (seq (:constructor MidiNewSeq ()) (:copier nil))
-  "Séquence MidiShare : événements chaînés par link, du premier au dernier."
+  "MidiShare sequence: events chained by link, from the first to the last."
   (first nil)
   (last nil))
 
-(defmethod print-object ((s seq) flux)
-  (print-unreadable-object (s flux)
-    (format flux "MidiSeq ~D événements"
+(defmethod print-object ((s seq) stream)
+  (print-unreadable-object (s stream)
+    (format stream "MidiSeq ~D événements"
             (loop for e = (seq-first s) then (ev-link e) while e count t))))
 
 (defun firstEv (s &optional (e nil e?))
@@ -621,28 +620,28 @@ l'interface CFFI)"
   (if e? (setf (seq-last s) e) (seq-last s)))
 
 (defun MidiAddSeq (seq ev)
-  "Add an event to a sequence : à sa date, après les événements de même date."
+  "Add an event to a sequence: at its date, after the events of the same date."
   (when (and seq ev)
     (let ((date (ev-date ev))
-          (courant (seq-first seq)))
-      (cond ((null courant)
+          (current (seq-first seq)))
+      (cond ((null current)
              (setf (ev-link ev) nil
                    (seq-first seq) ev
                    (seq-last seq) ev))
-            ((< date (ev-date courant))
-             (setf (ev-link ev) courant
+            ((< date (ev-date current))
+             (setf (ev-link ev) current
                    (seq-first seq) ev))
             ((>= date (ev-date (seq-last seq)))
              (setf (ev-link ev) nil
                    (ev-link (seq-last seq)) ev
                    (seq-last seq) ev))
             (t
-             (loop while courant
-                   do (when (> (ev-date (ev-link courant)) date)
-                        (setf (ev-link ev) (ev-link courant)
-                              (ev-link courant) ev)
+             (loop while current
+                   do (when (> (ev-date (ev-link current)) date)
+                        (setf (ev-link ev) (ev-link current)
+                              (ev-link current) ev)
                         (return))
-                      (setf courant (ev-link courant)))))))
+                      (setf current (ev-link current)))))))
   (values))
 
 (defun MidiClearSeq (seq)
@@ -660,105 +659,105 @@ l'interface CFFI)"
   (when (and seq proc)
     (let ((e (seq-first seq)))
       (loop while e
-            do (let ((suivant (ev-link e)))
+            do (let ((next (ev-link e)))
                  (funcall proc e)
-                 (setf e suivant)))))
+                 (setf e next)))))
   (values))
 
-;;; ------------------------------------------------------------------ horloge
+;;; ------------------------------------------------------------------ clock
 
-(defvar *horloge* :reelle
-  "Horloge de l'émulation : :REELLE (un processus suit le temps réel) ou :SIMULEE (le temps
-n'avance que par avancer-jusqua).")
+(defvar *clock* :real
+  "Clock of the emulation: :REAL (a thread follows real time) or :SIMULATED (time only
+advances through advance-to).")
 
-(defvar *origine* (get-internal-real-time)
-  "Instant (en unités internes) qui sert de date 0 à l'horloge réelle.")
+(defvar *origin* (get-internal-real-time)
+  "Instant (in internal units) used as date 0 by the real clock.")
 
-(defvar *temps-simule* 0 "Date courante de l'horloge simulée, en millisecondes.")
+(defvar *simulated-time* 0 "Current date of the simulated clock, in milliseconds.")
 
-(defvar *heure-tic* nil
-  "Date du tic en cours de traitement, liée dans le processus qui le traite : comme dans
-MidiShare, MidiGetTime y rend la date du tic.")
+(defvar *tick-time* nil
+  "Date of the tick being processed, bound in the thread that processes it: as in MidiShare,
+MidiGetTime returns the date of the tick there.")
 
-(defun temps-reel ()
-  "Millisecondes écoulées depuis *origine*."
-  (floor (* (- (get-internal-real-time) *origine*) 1000) internal-time-units-per-second))
+(defun real-time-ms ()
+  "Milliseconds elapsed since *origin*."
+  (floor (* (- (get-internal-real-time) *origin*) 1000) internal-time-units-per-second))
 
 (defun MidiGetTime ()
-  "Date courante de MidiShare, en millisecondes."
-  (cond (*heure-tic*)
-        ((eq *horloge* :simulee) *temps-simule*)
-        (t (temps-reel))))
+  "Current MidiShare date, in milliseconds."
+  (cond (*tick-time*)
+        ((eq *clock* :simulated) *simulated-time*)
+        (t (real-time-ms))))
 
-;;; ------------------------------------------------------------------ files d'attente
+;;; ------------------------------------------------------------------ queues
 
-(defstruct (file (:constructor nouvelle-file ()))
-  "File d'attente (premier entré, premier sorti)."
-  (tete '())
-  (queue '())
-  (taille 0))
+(defstruct (fifo (:constructor make-fifo ()))
+  "Queue (first in, first out)."
+  (head '())
+  (tail '())
+  (size 0))
 
-(defun file-mettre (f x)
-  "Met X au bout de la file F."
-  (let ((cellule (list x)))
-    (if (file-tete f)
-        (setf (cdr (file-queue f)) cellule)
-        (setf (file-tete f) cellule))
-    (setf (file-queue f) cellule)
-    (incf (file-taille f))))
+(defun fifo-put (f x)
+  "Puts X at the end of the queue F."
+  (let ((cell (list x)))
+    (if (fifo-head f)
+        (setf (cdr (fifo-tail f)) cell)
+        (setf (fifo-head f) cell))
+    (setf (fifo-tail f) cell)
+    (incf (fifo-size f))))
 
-(defun file-prendre (f)
-  "Retire et rend le premier élément de F, ou NIL."
-  (let ((cellule (file-tete f)))
-    (when cellule
-      (setf (file-tete f) (cdr cellule))
-      (unless (file-tete f) (setf (file-queue f) nil))
-      (decf (file-taille f))
-      (car cellule))))
+(defun fifo-take (f)
+  "Removes and returns the first element of F, or NIL."
+  (let ((cell (fifo-head f)))
+    (when cell
+      (setf (fifo-head f) (cdr cell))
+      (unless (fifo-head f) (setf (fifo-tail f) nil))
+      (decf (fifo-size f))
+      (car cell))))
 
-(defun file-vider (f)
-  "Vide la file F."
-  (setf (file-tete f) nil (file-queue f) nil (file-taille f) 0))
+(defun fifo-clear (f)
+  "Empties the queue F."
+  (setf (fifo-head f) nil (fifo-tail f) nil (fifo-size f) 0))
 
 ;;; ------------------------------------------------------------------ applications
 
-(defconstant +max-appls+ 128 "Nombre de numéros de référence (0 compris).")
+(defconstant +max-appls+ 128 "Number of reference numbers (0 included).")
 
 (defstruct (appl (:constructor make-appl (name refnum)))
-  "Une application MidiShare ouverte."
+  "An open MidiShare application."
   name
   refnum
   (info nil)
   (filter nil)
   (rcv-alarm nil)
   (appl-alarm nil)
-  (destinations '())                    ; applications connectées en sortie, la dernière en tête
-  (rcv (nouvelle-file))                 ; événements reçus
-  (dtasks (nouvelle-file))              ; tâches différées échues
-  (active nil))                         ; a reçu pendant le tic en cours
+  (destinations '())                    ; applications connected as outputs, the last one first
+  (rcv (make-fifo))                     ; received events
+  (dtasks (make-fifo))                  ; deferred tasks that are due
+  (active nil))                         ; has received during the current tick
 
 (defvar *appls* (let ((v (make-array +max-appls+ :initial-element nil)))
                   (setf (aref v 0) (make-appl "MidiShare" 0))
                   v)
-  "Applications ouvertes, par numéro de référence. Le numéro 0 est MidiShare lui-même.")
+  "Open applications, by reference number. Number 0 is MidiShare itself.")
 
 (defun appl (refnum)
-  "L'application ouverte de numéro REFNUM, ou NIL (CheckRefNum)."
+  "The open application with number REFNUM, or NIL (CheckRefNum)."
   (and (integerp refnum) (< -1 refnum +max-appls+) (aref *appls* refnum)))
 
-(defun prevenir (refnum code)
-  "Appelle l'alarme de contexte de chaque application qui en a une (CallAlarm, msAlarms.c)."
+(defun call-appl-alarms (refnum code)
+  "Calls the context alarm of every application that has one (CallAlarm, msAlarms.c)."
   (let ((argument (logior (ash refnum 16) (logand code #xffff))))
     (loop for a across *appls*
           when (and a (appl-appl-alarm a))
-            do (proteger "une alarme de contexte" (appl-appl-alarm a) (appl-refnum a) argument))))
+            do (guarded-call "une alarme de contexte" (appl-appl-alarm a) (appl-refnum a) argument))))
 
 (defun MidiCountAppls ()
   "Give the number of MidiShare applications currently opened"
   (count-if-not #'null *appls*))
 
 (defun MidiGetIndAppl (index)
-  "Numéro de référence de la INDEX-ième application ouverte (de 1 à MidiCountAppls)."
+  "Reference number of the INDEX-th open application (from 1 to MidiCountAppls)."
   (let ((k 0))
     (dotimes (r +max-appls+ MIDIerrIndex)
       (when (aref *appls* r)
@@ -772,24 +771,24 @@ MidiShare, MidiGetTime y rend la date du tic.")
 
 (defun MidiOpen (name)
   "Open a new MidiShare application, with name name. Give a unique reference number."
-  (let ((r (avec-verrou
+  (let ((r (with-lock-held
              (let ((r (position nil *appls* :start 1)))
                (when r (setf (aref *appls* r) (make-appl name r)))
                r))))
     (cond ((null r) MIDIerrSpace)
-          (t (prevenir r MIDIOpenAppl) r))))
+          (t (call-appl-alarms r MIDIOpenAppl) r))))
 
 (defun MidiClose (refNum)
   "Close an opened MidiShare application from its reference number"
   (when (and (appl refNum) (> refNum 0))
-    (avec-verrou
+    (with-lock-held
       (let ((a (aref *appls* refNum)))
         (setf (aref *appls* refNum) nil)
-        (file-vider (appl-rcv a))
-        (file-vider (appl-dtasks a))
+        (fifo-clear (appl-rcv a))
+        (fifo-clear (appl-dtasks a))
         (loop for b across *appls*
               when b do (setf (appl-destinations b) (remove a (appl-destinations b))))))
-    (prevenir refNum MIDICloseAppl))
+    (call-appl-alarms refNum MIDICloseAppl))
   (values))
 
 (defun MidiGetName (refNum)
@@ -801,39 +800,39 @@ MidiShare, MidiGetTime y rend la date du tic.")
   (let ((a (appl refNum)))
     (when a
       (setf (appl-name a) name)
-      (prevenir refNum MIDIChgName)))
+      (call-appl-alarms refNum MIDIChgName)))
   (values))
 
 (defun MidiGetInfo (refNum)
-  "Zone d'information de l'application."
+  "Information area of the application."
   (let ((a (appl refNum))) (and a (appl-info a))))
 
 (defun MidiSetInfo (refNum p)
-  "Change la zone d'information de l'application."
+  "Changes the information area of the application."
   (let ((a (appl refNum))) (when a (setf (appl-info a) p)) (values)))
 
-;;; ------------------------------------------------------------------ filtres
+;;; ------------------------------------------------------------------ filters
 
-(defstruct (filtre (:constructor MidiNewFilter ()))
-  "Filtre d'entrée : un bit par port (256), par type (256) et par canal (16), 1 si accepté.
-Un filtre neuf refuse tout : midi-new-filter (2-MidiShare-Extension.lisp) accepte ensuite
-explicitement ce qu'on lui demande."
+(defstruct (filter (:constructor MidiNewFilter ()))
+  "Input filter: one bit per port (256), per type (256) and per channel (16), 1 if accepted.
+A new filter refuses everything: midi-new-filter (2-MidiShare-Extension.lisp) then explicitly
+accepts what it is asked to."
   (ports (make-array 256 :element-type 'bit :initial-element 0))
   (types (make-array 256 :element-type 'bit :initial-element 0))
   (chans (make-array 16 :element-type 'bit :initial-element 0)))
 
-(defun MidiFreeFilter (f) "Libère un filtre : rien à faire." (declare (ignore f)) (values))
+(defun MidiFreeFilter (f) "Frees a filter: nothing to do." (declare (ignore f)) (values))
 
 (defun MidiAcceptChan (f c s) "Change the chan state of a filter"
-  (setf (sbit (filtre-chans f) c) (if (vrai-p s) 1 0)) (values))
+  (setf (sbit (filter-chans f) c) (if (true-p s) 1 0)) (values))
 (defun MidiAcceptType (f c s) "Change the type state of a filter"
-  (setf (sbit (filtre-types f) c) (if (vrai-p s) 1 0)) (values))
+  (setf (sbit (filter-types f) c) (if (true-p s) 1 0)) (values))
 (defun MidiAcceptPort (f c s) "Change the port state of a filter"
-  (setf (sbit (filtre-ports f) c) (if (vrai-p s) 1 0)) (values))
+  (setf (sbit (filter-ports f) c) (if (true-p s) 1 0)) (values))
 
-(defun MidiIsAcceptedChan (f c) "Returns the chan state of a filter" (sbit (filtre-chans f) c))
-(defun MidiIsAcceptedType (f c) "Returns the type state of a filter" (sbit (filtre-types f) c))
-(defun MidiIsAcceptedPort (f c) "Returns the port state of a filter" (sbit (filtre-ports f) c))
+(defun MidiIsAcceptedChan (f c) "Returns the chan state of a filter" (sbit (filter-chans f) c))
+(defun MidiIsAcceptedType (f c) "Returns the type state of a filter" (sbit (filter-types f) c))
+(defun MidiIsAcceptedPort (f c) "Returns the port state of a filter" (sbit (filter-ports f) c))
 
 (defun MidiGetFilter (refNum)
   "Give a pointer to the input filter record of a MidiShare application. Give NIL if no filter is installed"
@@ -843,144 +842,144 @@ explicitement ce qu'on lui demande."
   "Install an input filter. The argument p is a pointer to a filter record."
   (let ((a (appl refNum))) (when a (setf (appl-filter a) p)) (values)))
 
-(defun accepte-p (filtre ev)
-  "Vrai si FILTRE laisse passer EV (Propose, msHandler.c) : port et type, et canal pour les
-événements de canal seulement."
-  (or (null filtre)
+(defun accepts-p (filter ev)
+  "True if FILTER lets EV through (Propose, msHandler.c): port and type, and channel for
+channel events only."
+  (or (null filter)
       (let ((type (ev-type ev)))
-        (and (= 1 (sbit (filtre-ports filtre) (ev-port ev)))
-             (= 1 (sbit (filtre-types filtre) type))
+        (and (= 1 (sbit (filter-ports filter) (ev-port ev)))
+             (= 1 (sbit (filter-types filter) type))
              (or (> type typePitchWheel)
-                 (= 1 (sbit (filtre-chans filtre) (logand (ev-chan ev) #x0f))))))))
+                 (= 1 (sbit (filter-chans filter) (logand (ev-chan ev) #x0f))))))))
 
-;;; ------------------------------------------------------------------ alarmes
+;;; ------------------------------------------------------------------ alarms
 
-(defun MidiGetRcvAlarm (refNum) "Alarme de réception installée."
+(defun MidiGetRcvAlarm (refNum) "Installed receive alarm."
   (let ((a (appl refNum))) (and a (appl-rcv-alarm a))))
 (defun MidiSetRcvAlarm (refNum alarm)
-  "Install a receive alarm : une fonction de (refnum), appelée après chaque tic où
-l'application a reçu des événements. NIL la retire."
+  "Install a receive alarm: a function of (refnum), called after each tick where the
+application has received events. NIL removes it."
   (let ((a (appl refNum))) (when a (setf (appl-rcv-alarm a) alarm)) (values)))
-(defun MidiGetApplAlarm (refNum) "Alarme de contexte installée."
+(defun MidiGetApplAlarm (refNum) "Installed context alarm."
   (let ((a (appl refNum))) (and a (appl-appl-alarm a))))
 (defun MidiSetApplAlarm (refNum alarm)
-  "Installe une alarme de contexte : une fonction de (refnum code), où code vaut
-(refnum de l'application concernée × 65536) + MIDIOpenAppl, MIDICloseAppl, MIDIChgName…"
+  "Installs a context alarm: a function of (refnum code), where code is
+(refnum of the application concerned × 65536) + MIDIOpenAppl, MIDICloseAppl, MIDIChgName…"
   (let ((a (appl refNum))) (when a (setf (appl-appl-alarm a) alarm)) (values)))
 
-;;; ------------------------------------------------------------------ connexions et ports
+;;; ------------------------------------------------------------------ connections and ports
 
 (defun MidiConnect (src dst s)
   "Connect or disconnect two MidiShare applications"
-  (let ((a (appl src)) (b (appl dst)) (change nil))
+  (let ((a (appl src)) (b (appl dst)) (changed nil))
     (when (and a b)
-      (avec-verrou
-        (cond ((and (vrai-p s) (not (member b (appl-destinations a))))
+      (with-lock-held
+        (cond ((and (true-p s) (not (member b (appl-destinations a))))
                (push b (appl-destinations a))
-               (setf change t))
-              ((and (not (vrai-p s)) (member b (appl-destinations a)))
+               (setf changed t))
+              ((and (not (true-p s)) (member b (appl-destinations a)))
                (setf (appl-destinations a) (remove b (appl-destinations a)))
-               (setf change t))))
-      (when change (prevenir src MIDIChgConnect))))
+               (setf changed t))))
+      (when changed (call-appl-alarms src MIDIChgConnect))))
   (values))
 
 (defun MidiIsConnected (src dst)
   "Test if two MidiShare applications are connected"
   (let ((a (appl src)) (b (appl dst)))
-    (booleen (and a b (member b (appl-destinations a))))))
+    (c-boolean (and a b (member b (appl-destinations a))))))
 
-(defvar *etat-ports* (make-array 256 :element-type 'bit :initial-element 1)
-  "État (ouvert 1, fermé 0) des 256 ports de MidiShare.")
+(defvar *port-states* (make-array 256 :element-type 'bit :initial-element 1)
+  "State (open 1, closed 0) of the 256 MidiShare ports.")
 
-(defun MidiGetPortState (port) "État d'un port." (sbit *etat-ports* port))
-(defun MidiSetPortState (port state) "Ouvre ou ferme un port."
-  (setf (sbit *etat-ports* port) (if (vrai-p state) 1 0)) (values))
+(defun MidiGetPortState (port) "State of a port." (sbit *port-states* port))
+(defun MidiSetPortState (port state) "Opens or closes a port."
+  (setf (sbit *port-states* port) (if (true-p state) 1 0)) (values))
 
-;;; ------------------------------------------------------------------ ordonnanceur
+;;; ------------------------------------------------------------------ scheduler
 
-;;; Les événements à distribuer attendent dans un tas, rangés par (date, rang, ordre) : un
-;;; événement planifié à une date déjà passée part au tic suivant avec le rang 0, avant ceux
-;;; de rang 1 déjà prévus pour ce tic (file « late » de msSorter.c) ; à date et rang égaux,
-;;; l'ordre d'envoi est gardé.
+;;; The events to dispatch wait in a heap, ordered by (date, rank, order): an event scheduled
+;;; at a date already past goes out at the next tick with rank 0, before those of rank 1
+;;; already due at that tick ("late" list of msSorter.c); at equal date and rank, the sending
+;;; order is kept.
 
-(defstruct (echeance (:constructor echeance (date rang ordre ev)))
-  "Un événement en attente de distribution."
-  date rang ordre ev)
+(defstruct (pending (:constructor pending (date rank order ev)))
+  "An event waiting to be dispatched."
+  date rank order ev)
 
-(defun avant-p (a b)
-  "Vrai si l'échéance A passe avant B."
-  (or (< (echeance-date a) (echeance-date b))
-      (and (= (echeance-date a) (echeance-date b))
-           (or (< (echeance-rang a) (echeance-rang b))
-               (and (= (echeance-rang a) (echeance-rang b))
-                    (< (echeance-ordre a) (echeance-ordre b)))))))
+(defun before-p (a b)
+  "True if pending entry A comes before B."
+  (or (< (pending-date a) (pending-date b))
+      (and (= (pending-date a) (pending-date b))
+           (or (< (pending-rank a) (pending-rank b))
+               (and (= (pending-rank a) (pending-rank b))
+                    (< (pending-order a) (pending-order b)))))))
 
-(defvar *tas* (make-array 256 :adjustable t :fill-pointer 0) "Échéances en attente (tas binaire).")
-(defvar *ordre* 0 "Compteur d'envoi, pour garder l'ordre à date égale.")
+(defvar *heap* (make-array 256 :adjustable t :fill-pointer 0) "Pending entries (binary heap).")
+(defvar *send-counter* 0 "Sending counter, to keep the order at equal dates.")
 
-(defun tas-ajouter (x)
-  "Ajoute l'échéance X au tas."
-  (vector-push-extend x *tas*)
-  (let ((i (1- (fill-pointer *tas*))))
+(defun heap-push (x)
+  "Adds the pending entry X to the heap."
+  (vector-push-extend x *heap*)
+  (let ((i (1- (fill-pointer *heap*))))
     (loop while (> i 0)
           do (let ((p (floor (1- i) 2)))
-               (if (avant-p (aref *tas* i) (aref *tas* p))
-                   (progn (rotatef (aref *tas* i) (aref *tas* p)) (setf i p))
+               (if (before-p (aref *heap* i) (aref *heap* p))
+                   (progn (rotatef (aref *heap* i) (aref *heap* p)) (setf i p))
                    (return))))))
 
-(defun tas-retirer ()
-  "Retire et rend la première échéance du tas."
-  (let* ((premier (aref *tas* 0))
-         (dernier (vector-pop *tas*))
-         (n (fill-pointer *tas*)))
+(defun heap-pop ()
+  "Removes and returns the first pending entry of the heap."
+  (let* ((first-entry (aref *heap* 0))
+         (last-entry (vector-pop *heap*))
+         (n (fill-pointer *heap*)))
     (when (> n 0)
-      (setf (aref *tas* 0) dernier)
+      (setf (aref *heap* 0) last-entry)
       (let ((i 0))
         (loop
-          (let* ((g (1+ (* 2 i))) (d (1+ g)) (m i))
-            (when (and (< g n) (avant-p (aref *tas* g) (aref *tas* m))) (setf m g))
-            (when (and (< d n) (avant-p (aref *tas* d) (aref *tas* m))) (setf m d))
+          (let* ((l (1+ (* 2 i))) (r (1+ l)) (m i))
+            (when (and (< l n) (before-p (aref *heap* l) (aref *heap* m))) (setf m l))
+            (when (and (< r n) (before-p (aref *heap* r) (aref *heap* m))) (setf m r))
             (when (= m i) (return))
-            (rotatef (aref *tas* i) (aref *tas* m))
+            (rotatef (aref *heap* i) (aref *heap* m))
             (setf i m)))))
-    premier))
+    first-entry))
 
-(defun prochaine-date ()
-  "Date de la première échéance, ou NIL si rien n'attend."
-  (and (plusp (fill-pointer *tas*)) (echeance-date (aref *tas* 0))))
+(defun next-date ()
+  "Date of the first pending entry, or NIL if nothing is waiting."
+  (and (plusp (fill-pointer *heap*)) (pending-date (aref *heap* 0))))
 
-(defun planifier (ev)
-  "Confie EV à l'ordonnanceur (fifoput dans la liste du trieur)."
-  (avec-verrou
-    (let ((maintenant (MidiGetTime))
+(defun schedule (ev)
+  "Hands EV to the scheduler (fifoput into the sorter's list)."
+  (with-lock-held
+    (let ((now (MidiGetTime))
           (d (ev-date ev)))
-      (if (> d maintenant)
-          (tas-ajouter (echeance d 1 (incf *ordre*) ev))
-          (tas-ajouter (echeance (1+ maintenant) 0 (incf *ordre*) ev))))
-    (assurer-horloge)
-    (reveiller)))
+      (if (> d now)
+          (heap-push (pending d 1 (incf *send-counter*) ev))
+          (heap-push (pending (1+ now) 0 (incf *send-counter*) ev))))
+    (ensure-clock)
+    (wake-clock)))
 
-(defvar *actives* '() "Applications qui ont reçu pendant le tic en cours, la dernière en tête.")
+(defvar *active-appls* '() "Applications that received during the current tick, the last one first.")
 
-(defun recevoir (a ev)
-  "Dépose EV dans la file de réception de A (RawAccept)."
+(defun raw-accept (a ev)
+  "Puts EV into the receive queue of A (RawAccept)."
   (setf (ev-link ev) nil)
-  (file-mettre (appl-rcv a) ev)
+  (fifo-put (appl-rcv a) ev)
   (unless (appl-active a)
     (setf (appl-active a) t)
-    (push a *actives*)))
+    (push a *active-appls*)))
 
-(defun proposer (a ev)
-  "Propose une copie de EV à l'application A, si son filtre l'accepte (Propose et Accept)."
-  (when (accepte-p (appl-filter a) ev)
-    (let ((copie (MidiCopyEv ev)))
-      (when copie
+(defun propose (a ev)
+  "Proposes a copy of EV to application A, if its filter accepts it (Propose and Accept)."
+  (when (accepts-p (appl-filter a) ev)
+    (let ((copy (MidiCopyEv ev)))
+      (when copy
         (if (= (appl-refnum a) 0)
-            (sortie-pilote copie)
-            (recevoir a copie))))))
+            (driver-output copy)
+            (raw-accept a copy))))))
 
-(defun distribuer (ev)
-  "Distribue un événement échu (DispatchEvents, msHandler.c)."
+(defun dispatch-event (ev)
+  "Dispatches an event that is due (DispatchEvents, msHandler.c)."
   (let ((type (ev-type ev)))
     (unless (>= type typeReserved)
       (let* ((r (logand (ev-refnum ev) #x7f))
@@ -989,220 +988,220 @@ l'application a reçu des événements. NIL la retire."
           (cond ((or (>= type typeQFrame) (< type typePrivate))
                  (if (logbitp 7 (ev-refnum ev))
                      (progn (setf (ev-refnum ev) r)
-                            (if (= r 0) (sortie-pilote ev) (recevoir a ev)))
-                     (dolist (b (appl-destinations a)) (proposer b ev))))
+                            (if (= r 0) (driver-output ev) (raw-accept a ev)))
+                     (dolist (b (appl-destinations a)) (propose b ev))))
                 ((= type typeProcess)
                  (let ((x (ev-ext ev)))
-                   (proteger "une tâche" (aref x 0) (ev-date ev) (ev-refnum ev)
-                             (aref x 1) (aref x 2) (aref x 3))))
+                   (guarded-call "une tâche" (aref x 0) (ev-date ev) (ev-refnum ev)
+                                 (aref x 1) (aref x 2) (aref x 3))))
                 ((= type typeDProcess)
-                 (file-mettre (appl-dtasks a) ev))
-                (t (recevoir a ev))))))))
+                 (fifo-put (appl-dtasks a) ev))
+                (t (raw-accept a ev))))))))
 
-(defun alarmes-de-reception ()
-  "Appelle l'alarme de réception de chaque application qui a reçu (RcvAlarmLoop)."
-  (let ((actives (reverse *actives*)))
-    (setf *actives* '())
+(defun rcv-alarm-loop ()
+  "Calls the receive alarm of every application that has received (RcvAlarmLoop)."
+  (let ((actives (reverse *active-appls*)))
+    (setf *active-appls* '())
     (dolist (a actives)
       (setf (appl-active a) nil)
-      (let ((alarme (appl-rcv-alarm a)))
-        (when (and alarme (eq a (appl (appl-refnum a))))
-          (proteger "une alarme de réception" alarme (appl-refnum a)))))))
+      (let ((alarm (appl-rcv-alarm a)))
+        (when (and alarm (eq a (appl (appl-refnum a))))
+          (guarded-call "une alarme de réception" alarm (appl-refnum a)))))))
 
-(defun traiter-jusqua (limite)
-  "Traite, tic par tic, toutes les échéances jusqu'à la date LIMITE comprise (verrou tenu)."
-  (loop for tic = (prochaine-date)
-        while (and tic (<= tic limite))
-        do (let ((prets '()))
-             (loop while (eql (prochaine-date) tic)
-                   do (push (echeance-ev (tas-retirer)) prets))
-             (let ((*heure-tic* tic))
-               (when (eq *horloge* :simulee) (setf *temps-simule* tic))
-               (dolist (ev (nreverse prets)) (distribuer ev))
-               (alarmes-de-reception)))))
+(defun process-until (limit)
+  "Processes, tick by tick, every pending entry up to date LIMIT included (lock held)."
+  (loop for tick = (next-date)
+        while (and tick (<= tick limit))
+        do (let ((ready '()))
+             (loop while (eql (next-date) tick)
+                   do (push (pending-ev (heap-pop)) ready))
+             (let ((*tick-time* tick))
+               (when (eq *clock* :simulated) (setf *simulated-time* tick))
+               (dolist (ev (nreverse ready)) (dispatch-event ev))
+               (rcv-alarm-loop)))))
 
-;;; Horloge réelle : un processus attend la prochaine échéance, sous le verrou qu'il ne
-;;; relâche qu'en attendant. Il attend un peu moins que nécessaire, puis par pas de 0,2 ms.
+;;; Real clock: a thread waits for the next pending entry, under the lock, which it only
+;;; releases while waiting. It waits a little less than needed, then in steps of 0.2 ms.
 
-(defvar *fil-horloge* nil "Processus de l'horloge réelle, s'il tourne.")
-(defvar *arret-horloge* nil "Vrai pour demander l'arrêt du processus de l'horloge.")
+(defvar *clock-thread* nil "Thread of the real clock, if it is running.")
+(defvar *clock-stop* nil "True to ask the clock thread to stop.")
 
-(defun boucle-horloge ()
-  "Corps du processus de l'horloge réelle."
-  (avec-verrou
-    (loop until *arret-horloge*
-          do (let ((prochaine (prochaine-date)))
-               (if (null prochaine)
-                   (attendre nil)
-                   (let ((retard (- prochaine (temps-reel))))
-                     (cond ((> retard 2) (attendre (/ (- retard 1) 1000.0)))
-                           ((> retard 0) (attendre 0.0002))
-                           (t (traiter-jusqua (temps-reel))))))))
-    (setf *fil-horloge* nil)))
+(defun clock-loop ()
+  "Body of the real clock thread."
+  (with-lock-held
+    (loop until *clock-stop*
+          do (let ((next (next-date)))
+               (if (null next)
+                   (wait-signal nil)
+                   (let ((delay (- next (real-time-ms))))
+                     (cond ((> delay 2) (wait-signal (/ (- delay 1) 1000.0)))
+                           ((> delay 0) (wait-signal 0.0002))
+                           (t (process-until (real-time-ms))))))))
+    (setf *clock-thread* nil)))
 
-(defun assurer-horloge ()
-  "Lance le processus de l'horloge réelle s'il ne tourne pas (verrou tenu)."
-  (when (and (eq *horloge* :reelle) (null *fil-horloge*))
-    (setf *arret-horloge* nil
-          *fil-horloge* (lancer-fil "horloge MidiShare" #'boucle-horloge))))
+(defun ensure-clock ()
+  "Starts the real clock thread if it is not running (lock held)."
+  (when (and (eq *clock* :real) (null *clock-thread*))
+    (setf *clock-stop* nil
+          *clock-thread* (start-thread "horloge MidiShare" #'clock-loop))))
 
-(defun arreter-horloge ()
-  "Arrête le processus de l'horloge réelle, s'il tourne, et attend sa fin."
-  (let ((fil (avec-verrou
-               (setf *arret-horloge* t)
-               (reveiller)
-               *fil-horloge*)))
-    (when fil (attendre-fin-fil fil))
-    (setf *fil-horloge* nil *arret-horloge* nil)
+(defun stop-clock ()
+  "Stops the real clock thread, if it is running, and waits for its end."
+  (let ((thread (with-lock-held
+                  (setf *clock-stop* t)
+                  (wake-clock)
+                  *clock-thread*)))
+    (when thread (join-thread thread))
+    (setf *clock-thread* nil *clock-stop* nil)
     (values)))
 
-(defun horloge-simulee (&optional (debut 0))
-  "Passe à l'horloge simulée, à la date DEBUT (en ms). Les échéances en attente sont gardées."
-  (arreter-horloge)
-  (avec-verrou
-    (setf *horloge* :simulee
-          *temps-simule* debut))
+(defun simulated-clock (&optional (start 0))
+  "Switches to the simulated clock, at date START (in ms). The pending entries are kept."
+  (stop-clock)
+  (with-lock-held
+    (setf *clock* :simulated
+          *simulated-time* start))
   (values))
 
-(defun horloge-reelle ()
-  "Revient à l'horloge réelle, qui reprend à la date courante de l'horloge simulée."
-  (avec-verrou
-    (when (eq *horloge* :simulee)
-      (setf *origine* (- (get-internal-real-time)
-                         (floor (* *temps-simule* internal-time-units-per-second) 1000))))
-    (setf *horloge* :reelle)
-    (when (prochaine-date) (assurer-horloge) (reveiller)))
+(defun real-clock ()
+  "Returns to the real clock, which resumes from the current date of the simulated clock."
+  (with-lock-held
+    (when (eq *clock* :simulated)
+      (setf *origin* (- (get-internal-real-time)
+                        (floor (* *simulated-time* internal-time-units-per-second) 1000))))
+    (setf *clock* :real)
+    (when (next-date) (ensure-clock) (wake-clock)))
   (values))
 
-(defun avancer-jusqua (date)
-  "Horloge simulée : traite tous les tics jusqu'à DATE comprise, puis y fixe la date courante."
-  (unless (eq *horloge* :simulee)
-    (error "avancer-jusqua : l'horloge n'est pas simulée."))
-  (avec-verrou
-    (traiter-jusqua date)
-    (setf *temps-simule* (max *temps-simule* date)))
+(defun advance-to (date)
+  "Simulated clock: processes every tick up to DATE included, then sets the current date there."
+  (unless (eq *clock* :simulated)
+    (error "advance-to : l'horloge n'est pas simulée."))
+  (with-lock-held
+    (process-until date)
+    (setf *simulated-time* (max *simulated-time* date)))
   (values))
 
-(defun avancer (ms)
-  "Horloge simulée : avance de MS millisecondes."
-  (avancer-jusqua (+ (MidiGetTime) ms)))
+(defun advance (ms)
+  "Simulated clock: advances by MS milliseconds."
+  (advance-to (+ (MidiGetTime) ms)))
 
-(defun reinitialiser ()
-  "Remet l'émulation à neuf (pour les essais) : horloge réelle arrêtée, échéances oubliées,
-applications fermées, connexions de MidiShare effacées."
-  (arreter-horloge)
-  (avec-verrou
-    (setf (fill-pointer *tas*) 0
-          *actives* '())
+(defun reset-emulation ()
+  "Resets the emulation (for tests): real clock stopped, pending entries forgotten,
+applications closed, MidiShare's connections cleared."
+  (stop-clock)
+  (with-lock-held
+    (setf (fill-pointer *heap*) 0
+          *active-appls* '())
     (loop for r from 1 below +max-appls+ do (setf (aref *appls* r) nil))
     (let ((ms (aref *appls* 0)))
       (setf (appl-destinations ms) '())
-      (file-vider (appl-rcv ms))
-      (file-vider (appl-dtasks ms))))
+      (fifo-clear (appl-rcv ms))
+      (fifo-clear (appl-dtasks ms))))
   (values))
 
-;;; ------------------------------------------------------------------ envoi (msXmtRcv.c)
+;;; ------------------------------------------------------------------ sending (msXmtRcv.c)
 
 (defun MidiSendIm (refNum ev)
   "send an event now"
   (when ev
-    (setf (ev-refnum ev) (octet refNum)
+    (setf (ev-refnum ev) (byte8 refNum)
           (ev-date ev) (ldb (byte 32 0) (MidiGetTime)))
-    (planifier ev))
+    (schedule ev))
   (values))
 
 (defun MidiSend (refNum ev)
   "send an event using its own date"
   (when ev
-    (setf (ev-refnum ev) (octet refNum))
-    (planifier ev))
+    (setf (ev-refnum ev) (byte8 refNum))
+    (schedule ev))
   (values))
 
 (defun MidiSendAt (refNum ev date)
   "send an event at date <date>"
   (when ev
-    (setf (ev-refnum ev) (octet refNum)
+    (setf (ev-refnum ev) (byte8 refNum)
           (ev-date ev) (ldb (byte 32 0) date))
-    (planifier ev))
+    (schedule ev))
   (values))
 
-;;; ------------------------------------------------------------------ réception
+;;; ------------------------------------------------------------------ receiving
 
 (defun MidiCountEvs (refNum)
   "Give the number of events waiting in the reception fifo"
   (let ((a (appl refNum)))
-    (if a (avec-verrou (file-taille (appl-rcv a))) 0)))
+    (if a (with-lock-held (fifo-size (appl-rcv a))) 0)))
 
 (defun MidiGetEv (refNum)
   "Read an event from the reception fifo"
   (let ((a (appl refNum)))
-    (and a (avec-verrou (file-prendre (appl-rcv a))))))
+    (and a (with-lock-held (fifo-take (appl-rcv a))))))
 
 (defun MidiAvailEv (refNum)
   "Get a pointer to the first event in the fifo without removing it"
   (let ((a (appl refNum)))
-    (and a (avec-verrou (car (file-tete (appl-rcv a)))))))
+    (and a (with-lock-held (car (fifo-head (appl-rcv a)))))))
 
 (defun MidiFlushEvs (refNum)
   "Delete all the events waiting in the fifo"
   (let ((a (appl refNum)))
-    (when a (avec-verrou (file-vider (appl-rcv a)))))
+    (when a (with-lock-held (fifo-clear (appl-rcv a)))))
   (values))
 
-;;; ------------------------------------------------------------------ données partagées (msMail.c)
+;;; ------------------------------------------------------------------ shared data (msMail.c)
 
-;;; Une adresse mémoire devient une cellule : son CAR tient la valeur.
+;;; A memory address becomes a cons cell: its CAR holds the value.
 
 (defun MidiReadSync (adrMem)
   "Read and clear a memory address (not-interruptible)"
-  (avec-verrou (prog1 (car adrMem) (setf (car adrMem) nil))))
+  (with-lock-held (prog1 (car adrMem) (setf (car adrMem) nil))))
 
 (defun MidiWriteSync (adrMem val)
-  "Écrit VAL à l'adresse et rend l'ancien contenu (msMail.c)."
-  (avec-verrou (prog1 (car adrMem) (setf (car adrMem) val))))
+  "Writes VAL at the address and returns the old content (msMail.c)."
+  (with-lock-held (prog1 (car adrMem) (setf (car adrMem) val))))
 
-;;; ------------------------------------------------------------------ tâches (msTasks.c)
+;;; ------------------------------------------------------------------ tasks (msTasks.c)
 
-;;; Une tâche est une fonction Lisp de (date refnum a1 a2 a3). Celles de MidiTask et MidiCall
-;;; sont appelées par l'horloge à leur date. Celles de MidiDTask sont déposées à leur date
-;;; dans la file de l'application, qui les exécute par MidiExec1DTask.
+;;; A task is a Lisp function of (date refnum a1 a2 a3). Those of MidiTask and MidiCall are
+;;; called by the clock at their date. Those of MidiDTask are put, at their date, into the
+;;; application's queue, which runs them with MidiExec1DTask.
 
-(defun nouvelle-tache (type proc date refnum a1 a2 a3)
-  "Crée et planifie l'événement d'une tâche (MSTask, MSDTask)."
+(defun new-task (type proc date refnum a1 a2 a3)
+  "Creates and schedules the event of a task (MSTask, MSDTask)."
   (let* ((e (MidiNewEv type))
          (x (ev-ext e)))
     (setf (ev-date e) (ldb (byte 32 0) date)
-          (ev-refnum e) (octet refnum)
+          (ev-refnum e) (byte8 refnum)
           (aref x 0) proc (aref x 1) a1 (aref x 2) a2 (aref x 3) a3)
-    (planifier e)
+    (schedule e)
     e))
 
 (defun MidiCall (proc date refNum arg1 arg2 arg3)
   "Call the routine <proc> at date <date> with arguments <arg1> <arg2> <arg3>"
-  (nouvelle-tache typeProcess proc date refNum arg1 arg2 arg3)
+  (new-task typeProcess proc date refNum arg1 arg2 arg3)
   (values))
 
 (defun MidiTask (proc date refNum arg1 arg2 arg3)
   "Call the routine <proc> at date <date> with arguments <arg1> <arg2> <arg3>. Return a pointer to the corresponding typeProcess event"
-  (nouvelle-tache typeProcess proc date refNum arg1 arg2 arg3))
+  (new-task typeProcess proc date refNum arg1 arg2 arg3))
 
 (defun MidiDTask (proc date refNum arg1 arg2 arg3)
   "Call the routine <proc> at date <date> with arguments <arg1> <arg2> <arg3>. Return a pointer to the corresponding typeDProcess event"
-  (nouvelle-tache typeDProcess proc date refNum arg1 arg2 arg3))
+  (new-task typeDProcess proc date refNum arg1 arg2 arg3))
 
 (defun MidiForgetTask (ev)
   "Forget a previously scheduled typeProcess or typeDProcess event created by MidiTask or MidiDTask.
-L'événement devient typeDead : l'horloge l'ignorera. Une tâche différée déjà déposée dans la file
-de l'application reste exécutée par MidiExec1DTask, comme dans MidiShare (ForgetTaskSync)."
-  (avec-verrou
+The event becomes typeDead: the clock will ignore it. A deferred task already put into the
+application's queue is still run by MidiExec1DTask, as in MidiShare (ForgetTaskSync)."
+  (with-lock-held
     (when (and ev (member (ev-type ev) (list typeProcess typeDProcess)))
       (setf (ev-type ev) typedead)))
   (values))
 
 (defun MidiForgetTaskHdl (thdl)
-  "Comme MidiForgetTask, à partir d'une cellule dont le CAR désigne la tâche (pointeur sur
-pointeur en C), que l'on remet à NIL."
-  (avec-verrou
+  "Like MidiForgetTask, from a cons cell whose CAR designates the task (pointer to pointer in
+C), which is reset to NIL."
+  (with-lock-held
     (when (consp thdl)
       (MidiForgetTask (car thdl))
       (setf (car thdl) nil)))
@@ -1211,50 +1210,49 @@ pointeur en C), que l'on remet à NIL."
 (defun MidiCountDTasks (refNum)
   "Give the number of typeDProcess events waiting"
   (let ((a (appl refNum)))
-    (if a (avec-verrou (file-taille (appl-dtasks a))) 0)))
+    (if a (with-lock-held (fifo-size (appl-dtasks a))) 0)))
 
 (defun MidiFlushDTasks (refNum)
   "Remove all the typeDProcess events waiting"
   (let ((a (appl refNum)))
-    (when a (avec-verrou (file-vider (appl-dtasks a)))))
+    (when a (with-lock-held (fifo-clear (appl-dtasks a)))))
   (values))
 
 (defun MidiExec1DTask (refNum)
-  "Call the next typeDProcess waiting : dans le processus appelant, sans protection, comme en C."
+  "Call the next typeDProcess waiting: in the calling thread, without protection, as in C."
   (let* ((a (appl refNum))
-         (ev (and a (avec-verrou (file-prendre (appl-dtasks a))))))
+         (ev (and a (with-lock-held (fifo-take (appl-dtasks a))))))
     (when ev
       (let ((x (ev-ext ev)))
         (funcall (aref x 0) (ev-date ev) (ev-refnum ev) (aref x 1) (aref x 2) (aref x 3)))))
   (values))
 
-;;; ------------------------------------------------------------------ pilote de sortie
+;;; ------------------------------------------------------------------ output driver
 
-;;; Ce que reçoit MidiShare (numéro 0) est traduit en octets MIDI comme le faisait le pilote
-;;; CoreMIDI de MidiShare (lib/EventToMidiStream.c, msMidiInOut.c) : un message complet par
-;;; appel, avec son octet d'état (le statut courant du pilote n'est pas repris : CoreMIDI veut
-;;; des messages complets). Les octets de données ne sont pas masqués à 7 bits, comme en C.
+;;; What MidiShare (number 0) receives is translated into MIDI bytes as MidiShare's CoreMIDI
+;;; driver did (lib/EventToMidiStream.c, msMidiInOut.c): one complete message per call, with
+;;; its status byte (the driver's running status is not used: CoreMIDI wants complete
+;;; messages). The data bytes are not masked to 7 bits, as in C.
 
-(defvar *sortie* nil
-  "Pilote de sortie : NIL (rien ne sort) ou une fonction de (date port octets), appelée par
-l'horloge pour chaque message MIDI. DATE est le tic en cours, en ms ; OCTETS un vecteur.
-On la pose par setf : une liaison par let ne vaut que dans le processus qui la fait, pas
-dans celui de l'horloge réelle.")
+(defvar *output* nil
+  "Output driver: NIL (nothing goes out) or a function of (date port bytes), called by the
+clock for each MIDI message. DATE is the current tick, in ms; BYTES a vector. Set it with
+setf: a let binding only holds in the thread that makes it, not in the real clock's thread.")
 
-(defun emettre (port &rest octets)
-  "Remet un message MIDI au pilote."
-  (when *sortie*
-    (proteger "le pilote de sortie" *sortie* (MidiGetTime) port
-              (coerce (mapcar #'octet octets) '(vector octet)))))
+(defun emit (port &rest bytes)
+  "Hands a MIDI message to the driver."
+  (when *output*
+    (guarded-call "le pilote de sortie" *output* (MidiGetTime) port
+                  (coerce (mapcar #'byte8 bytes) '(vector byte8)))))
 
-(defun tache-note-off (date refnum ev a2 a3)
-  "Tâche du pilote qui envoie la fin d'une note (KOffTask)."
+(defun note-off-task (date refnum ev a2 a3)
+  "Driver task that sends the end of a note (KOffTask)."
   (declare (ignore date refnum a2 a3))
-  (sortie-pilote ev))
+  (driver-output ev))
 
-(defun sortie-pilote (ev)
-  "Traduit EV en octets MIDI pour le pilote (MidiStreamPutEvent). Une note part en key-on ;
-la même cellule devient un key-on de vélocité nulle, daté de date + dur, qu'une tâche envoie."
+(defun driver-output (ev)
+  "Translates EV into MIDI bytes for the driver (MidiStreamPutEvent). A note goes out as a
+key-on; the same cell becomes a key-on with zero velocity, dated date + dur, that a task sends."
   (let* ((type (ev-type ev))
          (c (ev-chan ev))
          (p (ev-port ev))
@@ -1263,51 +1261,51 @@ la même cellule devient un key-on de vélocité nulle, daté de date + dur, qu'
          (d1 (aref d 1)))
     (cond
       ((= type typeNote)
-       (emettre p (+ #x90 c) d0 d1)
+       (emit p (+ #x90 c) d0 d1)
        (setf (ev-type ev) typeKeyOn
              (aref d 1) 0
-             (ev-date ev) (ldb (byte 32 0) (+ (ev-date ev) (duree-c ev))))
-       (MidiTask #'tache-note-off (ev-date ev) 0 ev nil nil))
-      ((= type typeKeyOn) (emettre p (+ #x90 c) d0 d1))
-      ((= type typeKeyOff) (emettre p (+ #x80 c) d0 d1))
-      ((= type typeKeyPress) (emettre p (+ #xA0 c) d0 d1))
-      ((= type typeCtrlChange) (emettre p (+ #xB0 c) d0 d1))
-      ((= type typeProgChange) (emettre p (+ #xC0 c) d0))
-      ((= type typeChanPress) (emettre p (+ #xD0 c) d0))
-      ((= type typePitchWheel) (emettre p (+ #xE0 c) d0 d1))
-      ((= type typeSongPos) (emettre p #xF2 d0 d1))
-      ((= type typeSongSel) (emettre p #xF3 d0))
-      ((= type typeClock) (emettre p #xF8))
-      ((= type typeStart) (emettre p #xFA))
-      ((= type typeContinue) (emettre p #xFB))
-      ((= type typeStop) (emettre p #xFC))
-      ((= type typeTune) (emettre p #xF6))
-      ((= type typeActiveSens) (emettre p #xFE))
-      ((= type typeReset) (emettre p #xFF))
-      ((= type typeSysEx) (apply #'emettre p #xF0 (append (coerce (ev-ext ev) 'list) (list #xF7))))
+             (ev-date ev) (ldb (byte 32 0) (+ (ev-date ev) (c-duration ev))))
+       (MidiTask #'note-off-task (ev-date ev) 0 ev nil nil))
+      ((= type typeKeyOn) (emit p (+ #x90 c) d0 d1))
+      ((= type typeKeyOff) (emit p (+ #x80 c) d0 d1))
+      ((= type typeKeyPress) (emit p (+ #xA0 c) d0 d1))
+      ((= type typeCtrlChange) (emit p (+ #xB0 c) d0 d1))
+      ((= type typeProgChange) (emit p (+ #xC0 c) d0))
+      ((= type typeChanPress) (emit p (+ #xD0 c) d0))
+      ((= type typePitchWheel) (emit p (+ #xE0 c) d0 d1))
+      ((= type typeSongPos) (emit p #xF2 d0 d1))
+      ((= type typeSongSel) (emit p #xF3 d0))
+      ((= type typeClock) (emit p #xF8))
+      ((= type typeStart) (emit p #xFA))
+      ((= type typeContinue) (emit p #xFB))
+      ((= type typeStop) (emit p #xFC))
+      ((= type typeTune) (emit p #xF6))
+      ((= type typeActiveSens) (emit p #xFE))
+      ((= type typeReset) (emit p #xFF))
+      ((= type typeSysEx) (apply #'emit p #xF0 (append (coerce (ev-ext ev) 'list) (list #xF7))))
       ((= type typeStream) (when (plusp (length (ev-ext ev)))
-                             (apply #'emettre p (coerce (ev-ext ev) 'list))))
-      ((= type typeQFrame) (emettre p #xF1 (+ (ash d0 4) d1)))
+                             (apply #'emit p (coerce (ev-ext ev) 'list))))
+      ((= type typeQFrame) (emit p #xF1 (+ (ash d0 4) d1)))
       ((= type typeCtrl14b)
        (let ((n (logand (info-16 ev 0) #x1F)) (v (logand (info-16 ev 1) #x3FFF)))
-         (emettre p (+ #xB0 c) n (ash v -7))
-         (emettre p (+ #xB0 c) (+ n 32) (logand v #x7F))))
+         (emit p (+ #xB0 c) n (ash v -7))
+         (emit p (+ #xB0 c) (+ n 32) (logand v #x7F))))
       ((or (= type typeNonRegParam) (= type typeRegParam))
        (let ((n (logand (info-16 ev 0) #x3FFF)) (v (logand (info-16 ev 1) #x3FFF))
              (msb (if (= type typeNonRegParam) 99 101)))
-         (emettre p (+ #xB0 c) msb (ash n -7))
-         (emettre p (+ #xB0 c) (1- msb) (logand n #x7F))
-         (emettre p (+ #xB0 c) 6 (ash v -7))
-         (emettre p (+ #xB0 c) 38 (logand v #x7F))))
-      ;; Les autres types (fichiers MIDI, privés…) ne sortent pas (NullLinearizeMth).
+         (emit p (+ #xB0 c) msb (ash n -7))
+         (emit p (+ #xB0 c) (1- msb) (logand n #x7F))
+         (emit p (+ #xB0 c) 6 (ash v -7))
+         (emit p (+ #xB0 c) 38 (logand v #x7F))))
+      ;; The other types (MIDI files, private…) do not go out (NullLinearizeMth).
       (t nil))))
 
-;;; ------------------------------------------------------------------ réception par alarme (d'origine)
+;;; ------------------------------------------------------------------ receiving by alarm (original)
 
 (defvar *midishare-recv* nil)
 
 (defun midishare-callback (refnum)
-  "Alarme de réception de midishare-receive : passe chaque événement reçu à *midishare-recv*."
+  "Receive alarm of midishare-receive: passes each received event to *midishare-recv*."
   (restart-case
       (handler-bind ((error
                       #'(lambda (c)
@@ -1327,7 +1325,7 @@ la même cellule devient un key-on de vélocité nulle, daté de date + dur, qu'
       (values))))
 
 (defun midishare-receive-stop (refnum)
-  "Arrête la réception par midishare-receive."
+  "Stops receiving through midishare-receive."
   (unless *midishare-recv*
     (error "midishare-receive-stop: not receiving."))
   (MidiSetRcvAlarm refnum nil)
@@ -1336,18 +1334,18 @@ la même cellule devient un key-on de vélocité nulle, daté de date + dur, qu'
   (values))
 
 (defun midishare-stop-receive (refnum)
-  "Nom exporté par l'interface d'origine pour midishare-receive-stop, qu'elle ne définissait pas."
+  "Name exported by the original interface for midishare-receive-stop, which it did not define."
   (midishare-receive-stop refnum))
 
 (defun midishare-receive (refnum hook)
-  "Passe à HOOK chaque événement reçu par l'application REFNUM."
+  "Passes to HOOK each event received by application REFNUM."
   (when *midishare-recv*
     (error "midishare-receive: already receiving."))
   (setq *midishare-recv* hook)
   (MidiSetRcvAlarm refnum #'midishare-callback)
   (values))
 
-;;; ------------------------------------------------------------------ démarrage et fin (d'origine)
+;;; ------------------------------------------------------------------ startup and quit (original)
 
 ;;;-----------------------------------------------------------------------
 ;;; 			 To Add Startup and Quit Actions
@@ -1369,10 +1367,10 @@ la même cellule devient un key-on de vélocité nulle, daté de date + dur, qu'
 (eval-when (:load-toplevel :execute)
   (pushnew :midishare *features*))
 
-;;; ------------------------------------------------------------------ bouchons
+;;; ------------------------------------------------------------------ stubs
 
-;;; Synchronisation, SMPTE, pilotes et slots : seulement référencés par CLCE, jamais appelés.
-(a-emuler "synchronisation et slots, hors du plan : CLCE ne les appelle pas"
+;;; Synchronisation, SMPTE, drivers and slots: only referenced by CLCE, never called.
+(to-emulate "synchronisation et slots, hors du plan : CLCE ne les appelle pas"
   MidiGetSyncInfo MidiSetSyncMode MidiGetExtTime MidiInt2ExtTime MidiExt2IntTime
   MidiTime2Smpte MidiSmpte2Time MidiCountDrivers MidiGetIndDriver MidiGetDriverInfos
   MidiGetIndSlot MidiGetSlotInfos MidiConnectSlot MidiIsSlotConnected

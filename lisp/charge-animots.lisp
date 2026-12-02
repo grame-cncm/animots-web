@@ -57,6 +57,7 @@
     (:source "clce/3Note-Midi-Finale.lisp")
     (:source "clce/4Processus.lisp")
     (:ancien "clce/8Player.lisp")
+    (:emul "emul/restorations.lisp")           ; msh-seq-all-duration, msh-seq-duration (perdues)
     (:source "Gerland2013-4.lsp"))
   "Fichiers à charger, dans l'ordre : (genre chemin). :emul est un fichier de l'émulation (UTF-8),
 relatif à lisp/ ; :ancien un fichier CLCE de 2013 copié dans lisp/clce/ ; :source un fichier de

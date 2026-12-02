@@ -19,6 +19,7 @@ L'analyse et le plan complets sont hors du dépôt : `../Animots-Gerland-JS-anal
 | `npm run check:lisp` | compare au Lisp d'origine exécuté dans SBCL (sauté sans SBCL) |
 | `sbcl --script lisp/sbcl-charge.lisp` | charge le code Lisp de 2013 sur l'émulation de MidiShare (`lisp/`) et vérifie le résultat ; dans LispWorks, charger `lisp/charge-animots.lisp` depuis l'IDE |
 | `sbcl --script lisp/sbcl-midishare.lisp` | tests unitaires de l'émulation de MidiShare (`lisp/emul/midishare.lisp`) |
+| `sbcl --script lisp/sbcl-player.lisp` | tests de l'émulation de la bibliothèque Player (`lisp/emul/player.lisp`), puis 16 parties de Gerland jouées par `player1`, en horloge simulée |
 | `sbcl --script lisp/sbcl-score.lisp` | tests unitaires de l'émulation de CLCE.framework (`lisp/emul/score.lisp`), repris de l'essai du C reconstitué |
 | `node validation/compare-emulation.js --seeds 20` | compare `*out*` calculé sur l'émulation (`lisp/`) au banc de la phase 4 (860 cas, 10 s) |
 | `node scripts/headless.js --simule --graine 2013 --duree 60` | joue l'installation sans MIDI ni son |
@@ -29,7 +30,7 @@ L'analyse et le plan complets sont hors du dépôt : `../Animots-Gerland-JS-anal
 
 ## Règles
 
-1. **Langue.** La documentation, les commentaires, les messages du journal, les commits et les échanges sont en français. Les identifiants du code suivent l'existant.
+1. **Langue.** La documentation, les commentaires, les messages du journal, les commits et les échanges sont en français. Les identifiants du code suivent l'existant. Exception : dans l'émulation Lisp (`lisp/emul/`), les commentaires, les docstrings et les identifiants sont en anglais, à la demande de l'utilisateur (2 décembre 2026) ; les messages écrits au journal pendant l'exécution y restent en français.
 2. **Fidélité au Lisp.** La référence est le comportement du code Lisp exécuté, pas ses commentaires. Les anomalies du source sont reproduites (README, « Anomalies du source Lisp ») : les corriger est une décision de restauration, à demander, jamais à prendre seul.
 3. **Fichiers générés.** `piece/gerland/sequences/` est produit par le transpileur. On ne le modifie jamais à la main : on corrige `transpiler/`, puis on lance `npm run transpile`. `tests/transpile.test.js` vérifie que ces fichiers sont à jour.
 4. **Documentation imposée.** Chaque fichier `.js` commence par un bloc `@file`. Chaque export a un bloc JSDoc, avec des `@param` quand il prend des paramètres. `tests/documentation.test.js` fait échouer la suite sinon.
@@ -71,7 +72,7 @@ Le 27 novembre 2026, la branche `rustysynth` avait d'abord été fusionnée dans
 - **Le pitch-bend dépend du groupe** du multi : ±7 demi-tons pour P5 et P6, ±2 ailleurs. CLCE calcule toujours pour 7 (`BEND_RANGE`), et la sortie RustySynth reproduit cet écart.
 - **node-web-audio-api** déclare `getOutputTimestamp`, mais lève « not yet implemented » : `audioTime` (`output/rustysynth.js`) retombe alors sur `currentTime`.
 - **Chrome** n'autorise pas un contexte audio sans geste de l'utilisateur (il faut l'option `--autoplay-policy=no-user-gesture-required` en kiosque). Sur un profil neuf, il demande l'autorisation MIDI, ce qui bloque `?demarrer` : d'où l'option `?sansmidi`.
-- **SBCL, `condition-wait` avec délai** : quand le délai expire, la fonction rend NIL **sans reprendre le verrou**. `attendre` (`lisp/emul/midishare.lisp`) le reprend alors.
-- **Durée d'une note MidiShare.** C'est un `unsigned short` dans le C (`MidiGetField`, pilote, Player), mais l'accesseur Lisp `dur` la lit signée, comme le `:short` de l'interface CFFI. Dans l'émulation, `midishare::duree-c` donne la lecture du C. La séquence 12 écrit des notes de plus de 65 535 ticks, réduites modulo 65 536 (README, « Écarts connus avec le Lisp »).
-- **Variables spéciales et processus.** Un `let` sur une variable spéciale ne vaut que dans le processus qui le fait. Le pilote de l'émulation (`midishare::*sortie*`) est appelé par le processus de l'horloge : il faut le poser par `setf`.
+- **SBCL, `condition-wait` avec délai** : quand le délai expire, la fonction rend NIL **sans reprendre le verrou**. `wait-signal` (`lisp/emul/midishare.lisp`) le reprend alors.
+- **Durée d'une note MidiShare.** C'est un `unsigned short` dans le C (`MidiGetField`, pilote, Player), mais l'accesseur Lisp `dur` la lit signée, comme le `:short` de l'interface CFFI. Dans l'émulation, `midishare::c-duration` donne la lecture du C. La séquence 12 écrit des notes de plus de 65 535 ticks, réduites modulo 65 536 (README, « Écarts connus avec le Lisp »).
+- **Variables spéciales et processus.** Un `let` sur une variable spéciale ne vaut que dans le processus qui le fait. Le pilote de l'émulation (`midishare::*output*`) est appelé par le processus de l'horloge : il faut le poser par `setf`.
 - **Tests en temps réel.** Une minuterie peut être en retard de plusieurs dizaines de millisecondes quand les tests tournent en parallèle. On compare donc à une minuterie témoin plutôt qu'à un seuil fixe.

@@ -1,23 +1,23 @@
 ;;;; -*- coding: utf-8 -*-
-;;;; Remplace 2-CLCE/2-Midi-Appl-Interface.lisp (2001, GRAME ; version LispWorks de 2010).
+;;;; Replaces 2-CLCE/2-Midi-Appl-Interface.lisp (2001, GRAME; LispWorks version of 2010).
 ;;;;
-;;;; Le texte d'origine est repris tel quel, à trois différences près :
-;;;;  - les rappels C (cffi:defcallback call-alarm-int et call-task-int) deviennent des fonctions
-;;;;    Lisp, que l'ordonnanceur de l'émulation appellera directement. call-alarm et call-task
-;;;;    désignent ces fonctions au lieu de pointeurs C ;
-;;;;  - disable-interrupts prend le verrou de l'émulation (midishare::avec-verrou) : en 2013, il
-;;;;    masquait les interruptions par lesquelles MidiShare appelait Lisp ; ici, c'est un
-;;;;    processus à part qu'il faut exclure.
-;;;; Comme à l'origine, call-alarm-int emploie la macro if-self avant sa définition
-;;;; (3-Midi-Appl.lisp) et set-appl-alarm refuse de servir : les alarmes de contexte n'étaient
-;;;; pas utilisables en 2013 et ne le sont pas davantage ici.
+;;;; The original text is taken over as is, with three differences:
+;;;;  - the C callbacks (cffi:defcallback call-alarm-int and call-task-int) become Lisp
+;;;;    functions, which the emulation's scheduler will call directly. call-alarm and call-task
+;;;;    designate these functions instead of C pointers;
+;;;;  - disable-interrupts takes the emulation lock (midishare::with-lock-held): in 2013, it
+;;;;    masked the interrupts through which MidiShare called Lisp; here, it is a separate
+;;;;    thread that has to be excluded.
+;;;; As in the original, call-alarm-int uses the macro if-self before its definition
+;;;; (3-Midi-Appl.lisp) and set-appl-alarm refuses to work: context alarms were not usable in
+;;;; 2013 and are not usable here either.
 
 (in-package :animots)
 
 ;; Conservee pour avantage multi-plateforme meme si equivalente a mp:with-interrupts-blocked
 ;; de LispWorks v.6 (DLO)
 (defmacro disable-interrupts (&body body)
-  `(midishare::avec-verrou ,@body))
+  `(midishare::with-lock-held ,@body))
 
 ;;...................................................................: set-appl-alarm
 (defun set-appl-alarm (ref callback)
