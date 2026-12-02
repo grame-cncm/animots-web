@@ -1,6 +1,9 @@
 ;;;; -*- coding: utf-8 -*-
 ;;;; Charge Animots sous SBCL et vérifie que le chargement a bien construit l'essentiel.
 ;;;;
+;;;; Les deux dernières vérifications font jouer l'émulation de MidiShare à travers l'API de
+;;;; CLCE, en horloge simulée : une note envoyée par « clce », une fonction différée.
+;;;;
 ;;;; Usage : sbcl --script lisp/sbcl-charge.lisp
 ;;;; Code de sortie 0 si tout est chargé et vérifié, 1 sinon (le fichier fautif est nommé).
 ;;;; tests/lisp-chargement.test.js lance ce script (sauté sans SBCL).
@@ -29,7 +32,39 @@
      (cons "Gerland est chargé (start-sequence, g-parties, sequence-36)"
            (every (lambda (n) (fboundp (funcall sym n))) '("START-SEQUENCE" "G-PARTIES" "SEQUENCE-36")))
      (cons "le lecteur de 2013 est chargé (player1, open-msh-player)"
-           (every (lambda (n) (fboundp (funcall sym n))) '("PLAYER1" "OPEN-MSH-PLAYER"))))))
+           (every (lambda (n) (fboundp (funcall sym n))) '("PLAYER1" "OPEN-MSH-PLAYER")))
+     (cons "une note envoyée par « clce » sort en key-on, puis en key-on de vélocité nulle"
+           (equal (jouer-note clce sym) '((10 0 #x92 60 90) (110 0 #x92 60 0))))
+     (cons "midi-funcall : la fonction différée s'exécute à sa date, par la tâche de fond"
+           (fonction-differee clce sym)))))
+
+(defun ms (nom)
+  "Symbole NOM du paquet MIDISHARE."
+  (find-symbol nom :midishare))
+
+(defun jouer-note (clce sym)
+  "Envoie par clce, en horloge simulée, une note à la date 10 ; rend la sortie MIDI."
+  (let ((sortie '()))
+    (funcall (ms "HORLOGE-SIMULEE") 0)
+    (setf (symbol-value (ms "*SORTIE*"))
+          (lambda (date port octets) (push (list* date port (coerce octets 'list)) sortie)))
+    (funcall (funcall sym "MIDI-SEND") clce
+             (funcall (funcall sym "NOTE") :date 10 :pitch 60 :vel 90 :dur 100 :chan 2))
+    (funcall (ms "AVANCER-JUSQUA") 1000)
+    (setf (symbol-value (ms "*SORTIE*")) nil)
+    (reverse sortie)))
+
+(defun fonction-differee (clce sym)
+  "midi-funcall à la date 1500 ; vrai si la fonction ne s'exécute qu'une fois la date passée et
+la tâche de fond (process-events-or-tasks-p) appelée."
+  (let ((appelee nil))
+    (funcall (funcall sym "MIDI-FUNCALL") clce 1500 (lambda () (setf appelee t)))
+    (funcall (ms "AVANCER-JUSQUA") 1499)
+    (funcall (funcall sym "PROCESS-EVENTS-OR-TASKS-P"))
+    (let ((avant appelee))
+      (funcall (ms "AVANCER-JUSQUA") 1500)
+      (funcall (funcall sym "PROCESS-EVENTS-OR-TASKS-P"))
+      (and (not avant) appelee))))
 
 (handler-case
     (let ((*standard-output* (make-broadcast-stream)))

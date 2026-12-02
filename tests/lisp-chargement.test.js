@@ -4,7 +4,9 @@
  * Vérifie que tous les fichiers listés par `lisp/charge-animots.lisp` existent, puis, si `sbcl`
  * est installé, que le chargement réussit sous SBCL et laisse CLCE dans l'état attendu
  * (`lisp/sbcl-charge.lisp` : application « clce » ouverte et connectée, `*out*`, Prorythme,
- * Gerland et le lecteur de 2013 chargés). Sans SBCL, ce second test est signalé comme sauté.
+ * Gerland et le lecteur de 2013 chargés, une note et une fonction différée jouées par CLCE),
+ * et que les tests unitaires de l'émulation de MidiShare passent (`lisp/sbcl-midishare.lisp`).
+ * Sans SBCL, ces tests sont signalés comme sautés.
  * LispWorks, lui, ne se pilote pas en ligne de commande : on y charge le même fichier à la main.
  */
 
@@ -33,6 +35,15 @@ test('SBCL charge CLCE, Prorythme et Gerland sur l’émulation', { skip: HAS_SB
   const sortie = `${r.stdout}${r.stderr}`;
   assert.equal(r.status, 0, sortie);
   const verifications = sortie.split('\n').filter((l) => /^ {2}(ok|ÉCHEC)/.test(l));
-  assert.equal(verifications.length, 6, sortie);
+  assert.equal(verifications.length, 8, sortie);
+  assert.ok(verifications.every((l) => l.startsWith('  ok')), sortie);
+});
+
+test('émulation de MidiShare : tests unitaires sous SBCL', { skip: HAS_SBCL ? false : 'sbcl absent' }, () => {
+  const r = spawnSync('sbcl', ['--script', join(ROOT, 'lisp', 'sbcl-midishare.lisp')], { encoding: 'utf8', timeout: 120000 });
+  const sortie = `${r.stdout}${r.stderr}`;
+  assert.equal(r.status, 0, sortie);
+  const verifications = sortie.split('\n').filter((l) => /^ {2}(ok|ÉCHEC)/.test(l));
+  assert.ok(verifications.length >= 38, sortie);
   assert.ok(verifications.every((l) => l.startsWith('  ok')), sortie);
 });
